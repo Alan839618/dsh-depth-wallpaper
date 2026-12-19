@@ -1,0 +1,35 @@
+# Local runtime: Python venv + downloaded model weights (about 16 GB)
+runtime/
+
+# Generated outputs
+景深壁纸输出/
+**/景深壁纸输出/
+outputs/
+
+# Research / scratch / test artifacts (not part of the plugin)
+_depth-wallpaper-research/
+_research/
+.github-local/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Downloads / temp
+*.part
+*.tmp
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+
+# Secrets
+.env
+.env.*
+*.pem

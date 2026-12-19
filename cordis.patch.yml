@@ -1,0 +1,14 @@
+# 景深壁纸 is a bundle patch.
+# It is installed into the active profile by DSH's plugin manager; do not copy
+# these rows into the profile's own cordis.patch.yml by hand.
+- insert:
+    - id: depth-wallpaper
+      name: '@local/dsh-depth-wallpaper'
+      config:
+        # 可选：自定义输出根目录。留空时，界面任务写到用户主目录下的
+        # 「景深壁纸输出」；工具任务写到当前会话工作目录下的「景深壁纸输出」。
+        # outputDir: 'D:/你的壁纸输出目录'
+        # 单张图片的最大上传大小（MB）
+        maxUploadMb: 60
+        # 最近结果列表保留的条数
+        historyLimit: 12

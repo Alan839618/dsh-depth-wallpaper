@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Depth wallpaper",
+    "description": "Depth Wallpaper 2.0 splits a real photo or anime illustration into two aligned images for Xiaomi depth wallpapers: a transparent RGBA character layer and an RGB scene layer with the occluded background reconstructed by SDXL Inpainting. The rebuilt scene continues the visible ocean, sky, mountains or street with sharp detail, enhanced by Real-ESRGAN, and runs entirely on device — images are never uploaded. Auto-detect photo vs anime, or choose it manually, and optionally describe the background. Open Depth wallpaper below the composer or Settings → Depth wallpaper, upload an image, pick High-quality or Fast rebuild, and download both PNGs or a ZIP. The assistant can also call the depth_wallpaper tool. Both layers keep the original resolution; pixels outside the mask and the character RGB stay untouched, while the hidden area is AI-inferred. High quality takes about 4–8 minutes, Fast about 2–4 minutes."
+  }
+}

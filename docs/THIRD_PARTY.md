@@ -1,0 +1,91 @@
+# 第三方组件与模型许可（2.0）
+
+本插件的 Host / Client 代码采用 MIT 许可（见插件根目录的 `LICENSE`）。`runtime/` 中随附的 Python 包与模型保留它们各自的许可证；下面列出直接使用的模型及其来源，供再分发时核对。
+
+## 模型
+
+### BiRefNet HR Matting（2048×2048）
+
+- 文件：`runtime/models/birefnet_hr_matting_fp16.onnx`
+- 用途：高清档真人 / 二次元人物软蒙版与发丝级抠图
+- 上游模型：ZhengPeng7/BiRefNet_HR-matting（MIT）— <https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting>
+- ONNX 导出：PinkPixel/birefnet-hr-matting-onnx（MIT）— <https://huggingface.co/PinkPixel/birefnet-hr-matting-onnx>
+- 本插件实际下载镜像：ModelScope `dragonsoar/imging-background-removal` 中的 `birefnet-hr-matting-fp16.onnx`
+- 原论文：Zheng et al., *Bilateral Reference for High-Resolution Dichotomous Image Segmentation*, CAAI AIR 2024. <https://arxiv.org/abs/2401.03407>
+
+### BiRefNet Portrait（1024×1024）
+
+- 文件：`runtime/models/birefnet_portrait_fp16.onnx`
+- 用途：快速档真人人物抠图
+- 上游：onnx-community/BiRefNet-portrait-ONNX（基于 ZhengPeng7/BiRefNet-portrait-epoch_150，MIT）— <https://huggingface.co/onnx-community/BiRefNet-portrait-ONNX>
+- 本插件实际下载镜像：ModelScope `onnx-community/BiRefNet-portrait-ONNX` 的 `onnx/model_fp16.onnx`
+
+### ISNet Anime（1024×1024）
+
+- 文件：`runtime/models/isnet_anime.onnx`（上游文件名 `isnetis.onnx`，176,069,933 字节）
+- 用途：二次元人物分割；快速档直接使用；高清档作为主体支持域，过滤 BiRefNet 在插画中误认的背景花丛等孤立块
+- 上游项目：skytnt/anime-seg（IS-Net Anime，Apache-2.0）— <https://github.com/SkyTNT/anime-segmentation>、<https://huggingface.co/skytnt/anime-seg>
+- 本插件实际下载：`https://hf-mirror.com/skytnt/anime-seg/resolve/main/isnetis.onnx`
+- 预处理：RGB /255、长边等比缩到 1024、居中零填充到 1024²；输出 0–1 的 mask。
+
+### 二次元 / 真人自动识别（MobileNetV3）
+
+- 文件：`runtime/models/anime_real_mobilenet.onnx`（16,821,153 字节）与 `runtime/models/anime_real_meta.json`
+- 用途：`subject=auto` 时判断图片是二次元插画还是真人照片；输出两类概率 `[anime, real]`，界面允许手动覆盖
+- 上游：deepghs/anime_real_cls（`mobilenetv3_v1.4_dist/model.onnx`，license: openrail）— <https://huggingface.co/deepghs/anime_real_cls>
+- 本插件实际下载：`https://hf-mirror.com/deepghs/anime_real_cls/resolve/main/mobilenetv3_v1.4_dist/model.onnx` 及同目录 `meta.json`
+- 预处理：RGB 整图 resize 到模型输入 384×384、`/255` 后 `(x-0.5)/0.5`；输出为两类概率。
+
+### SDXL Inpainting 0.1
+
+- 目录：`runtime/models/sdxl-inpaint/`（diffusers 格式，fp16 权重：UNet 4,897.3 MiB、文本编码器 234.7 + 1,325.0 MiB、VAE 159.6 MiB，合计约 6.46 GiB）
+- 用途：2.0 生成式背景重建的核心。先用 LaMa 得到与周围背景色调一致的低频结构/色块，再用本模型依据可见背景生成清晰的高频纹理与场景细节（海面浪花、天空、海岸线、山林、街道等）；高频与 LaMa 低频融合后再合成
+- 上游：`diffusers/stable-diffusion-xl-1.0-inpainting-0.1`（基于 Stability AI SDXL 1.0；CreativeML Open RAIL++-M）— <https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1>
+- 本插件实际下载镜像：ModelScope `AI-ModelScope/stable-diffusion-xl-1.0-inpainting-0.1`（仅 fp16 权重与配置）
+- 使用限制：OpenRAIL++-M 允许研究与商业使用，但附有使用限制条款（不得用于违法、伤害、误导等用途）；再分发时须保留许可文本。本插件只做背景补全，不上传或训练数据。
+
+### Real-ESRGAN x2（FP16 ONNX）
+
+- 文件：`runtime/models/real_esrgan_x2_fp16.onnx`（36,146,329 字节）
+- 用途：高清档把融合后的生成背景提升约 2 倍细节，再缩放到原图分辨率；只在遮罩内参与最终合成
+- 上游算法/权重：xinntao/Real-ESRGAN（BSD-3-Clause）— <https://github.com/xinntao/Real-ESRGAN>
+- 本插件实际下载的 ONNX 转换：FaceFusion `models-3.0.0` 的 `real_esrgan_x2_fp16.onnx` — <https://huggingface.co/facefusion/models-3.0.0>
+- 预处理：RGB、0–1 float32、NCHW 动态输入；输出 2× 尺寸 RGB 0–1。
+
+### LaMa / big-lama 动态输入 ONNX
+
+- 文件：`runtime/models/biglama_dynamic.onnx`
+- 用途：
+  1. 2.0 生成式流程的结构与色调锚点（低频）：先补出与周围背景一致的色块、地平线与明暗带；
+  2. 兼容模式（无 CUDA / SDXL 不可用 / 用户选择 classic）下的完整背景补全；
+  3. 生成式 SDXL 阶段失败时的自动回退回退结果。
+- 原始项目：advimman/lama（Apache-2.0）— <https://github.com/advimman/lama>
+- 动态 FP16 ONNX 来源：Wszelkiebro/reliquary-biglama-inpainting（Apache-2.0）— <https://huggingface.co/Wszelkiebro/reliquary-biglama-inpainting>
+- 上游导数仓库：vagenralexx/lama-onnx-fp16-dyn — <https://github.com/vagenralexx/lama-onnx-fp16-dyn>
+- 本插件实际下载镜像：ModelScope `leiouliya/big-lama-onnx-dynamic` 的 `big-lama-dyn.onnx`
+
+> 注：动态模型的 README 写输入 image 为 0–255，但实测该权重按 0–1 输入效果正常；本插件的 `scripts/pipeline.py` 以 0–1 送入并按照实测输出 0–255 解释。模型文件由下载镜像原样提供，本插件不修改权重。
+
+## Python 运行时包（`runtime/venv`）
+
+主要包及许可：
+
+- `torch 2.7.1+cu128`（BSD-3-Clause）— PyTorch，CUDA 12.8 wheel，用于 RTX 50 系 / Blackwell；由 `download.pytorch.org` 官方 wheel 安装
+- `diffusers 0.41.0`、`transformers 5.20.2`、`accelerate 1.15.0`、`safetensors`、`tokenizers`、`huggingface_hub`（Apache-2.0）
+- `onnxruntime-gpu 1.23.2`（MIT）及依赖；以及 NVIDIA CUDA / cuDNN 运行库（NVIDIA 许可）
+- `Pillow`、`NumPy`、`SciPy`（BSD 系许可）、`opencv-python-headless`（Apache-2.0 / MIT）
+- `sentencepiece`、`protobuf` 等传递依赖（各自许可）
+
+没有 NVIDIA 显卡时，`scripts/setup_runtime.ps1 -CpuOnly` 只安装 CPU 版 `onnxruntime` 与基础依赖；2.0 生成式背景不可用时自动回退到 LaMa 兼容模式。
+
+## 测试图片
+
+- `docs/preview.png` 中的真人样图来自 Pexels（Pexels License，允许免费使用与修改；不包含在 npm `files` 的运行时中）。
+- 二次元素材只在本机研究目录中用于评测与验证，不随插件发布，也不包含在预览图或运行时中；版权归原画师 / 原作方所有。
+- 正式输出不会附带任何示例图。
+
+## 注意
+
+- 本插件不会下载或使用任何需登录、付费的模型；所有推理在本机离线完成。
+- 若再分发本目录（尤其是 `runtime/models` 与 `runtime/venv`），请保留本文件与相关许可证文本，并遵守对应项目的署名 / 许可要求。
+- 背景补全是生成式推断，不代表照片里被遮挡的真实内容；详细限制见 `README.md`。
