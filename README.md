@@ -242,6 +242,13 @@ dsh-depth-wallpaper/
 
 **Depth Wallpaper 2.0** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, LaMa as a structure and tone anchor, SDXL Inpainting for crisp scene texture, frequency-separation blending, and Real-ESRGAN ×2 for the high-quality path. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
 
+## 贡献者 / Contributors
+
+- **Alan839618** — 项目作者、维护者
+- **DeepSeek Harness AI 助手（lead）** — 2.0 版实现、样图验证、文档与发布准备（AI 编程助手）
+
+> GitHub 的 Contributors 列表按已关联 GitHub 账号的提交作者自动统计；AI 助手没有 GitHub 账号，因此在这里署名致谢。
+
 ## 许可
 
 代码：[MIT](LICENSE)。模型与第三方依赖：[docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
