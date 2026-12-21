@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.2 双层图片生成流水线。
+"""景深壁纸 2.3 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -1400,7 +1400,7 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.2）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.3）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
@@ -1720,7 +1720,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.2.0",
+            "version": "2.3.0",
             "width": w,
             "height": h,
             "quality": args.quality,

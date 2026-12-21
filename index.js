@@ -269,7 +269,7 @@ export function apply(ctx, rawConfig = {}) {
     };
   }
 
-  async function listJobs(limit = config.historyLimit) {
+  async function collectJobs() {
     await ensureDir(defaultOutputDir);
     let entries = [];
     try {
@@ -298,8 +298,100 @@ export function apply(ctx, rawConfig = {}) {
         zip: path.join(dir, 'layers.zip'),
       });
     }
-    found.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    return found.slice(0, limit);
+    return found;
+  }
+
+  function jobTimestamp(job) {
+    const parsed = Date.parse(String(job.createdAt || ''));
+    if (Number.isFinite(parsed)) return parsed;
+    // 旧 meta 若缺少 createdAt，退回到目录名里的时间戳（YYYYMMDD-HHmmss-xxxxxx）。
+    const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(String(job.id || ''));
+    if (match) {
+      return new Date(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+        Number(match[4]),
+        Number(match[5]),
+        Number(match[6]),
+      ).getTime();
+    }
+    return 0;
+  }
+
+  function orderJobs(found, sort = 'newest') {
+    const direction = sort === 'oldest' ? 1 : -1;
+    return [...found].sort((a, b) => {
+      const delta = (jobTimestamp(a) - jobTimestamp(b)) * direction;
+      if (delta) return delta;
+      return String(a.id).localeCompare(String(b.id)) * direction;
+    });
+  }
+
+  // 历史列表：sort = newest（默认，最新在前）| oldest（最早在前）；limit / offset 用于分页。
+  async function queryJobs({ sort = 'newest', limit = config.historyLimit, offset = 0 } = {}) {
+    const cleanSort = sort === 'oldest' ? 'oldest' : 'newest';
+    const numericLimit = Math.floor(Number(limit));
+    const cleanLimit = Number.isFinite(numericLimit) && numericLimit > 0
+      ? Math.min(2000, numericLimit)
+      : config.historyLimit;
+    const numericOffset = Math.floor(Number(offset));
+    const cleanOffset = Number.isFinite(numericOffset) && numericOffset > 0 ? numericOffset : 0;
+    const all = orderJobs(await collectJobs(), cleanSort);
+    return {
+      jobs: all.slice(cleanOffset, cleanOffset + cleanLimit),
+      total: all.length,
+      offset: cleanOffset,
+      limit: cleanLimit,
+      sort: cleanSort,
+    };
+  }
+
+  async function listJobs(limit = config.historyLimit) {
+    const result = await queryJobs({ limit });
+    return result.jobs;
+  }
+
+  const deletingJobs = new Set();
+
+  // 只允许删除「最近生成」里能看到的已完成结果：整个任务目录（人物层、场景层、ZIP、输入副本、日志）一并移除。
+  // 运行中 / 排队中的任务返回 409；不是历史结果的目录（没有 meta.json 或缺少两层图片）不会被删除。
+  async function deleteJob(id) {
+    if (typeof id !== 'string' || !/^[0-9A-Za-z_-]+$/.test(id)) {
+      throw Object.assign(new Error('非法任务编号'), { status: 400 });
+    }
+    const job = jobs.get(id);
+    if (job && !job._settled) {
+      throw Object.assign(new Error('任务正在运行中，暂时不能删除。'), { status: 409, code: 'job-active' });
+    }
+    if (deletingJobs.has(id)) {
+      throw Object.assign(new Error('该任务正在删除中，请稍候。'), { status: 409, code: 'delete-busy' });
+    }
+    deletingJobs.add(id);
+    try {
+      const dir = resolveJobDir(defaultOutputDir, id);
+      let stat = null;
+      try {
+        stat = await fsp.lstat(dir);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+      if (stat) {
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+          throw Object.assign(new Error('非法任务目录'), { status: 400 });
+        }
+        const meta = await readMeta(dir, id);
+        const hasLayers = existsSync(path.join(dir, 'foreground.png')) && existsSync(path.join(dir, 'background.png'));
+        if (!meta || !hasLayers) {
+          throw Object.assign(new Error('该目录不是可删除的历史结果。'), { status: 404 });
+        }
+        await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 });
+      }
+      jobs.delete(id);
+      return { id };
+    } finally {
+      deletingJobs.delete(id);
+    }
   }
 
   function pipeFile(res, filePath, { downloadName = '', asciiName = '', inline = true } = {}) {
@@ -558,7 +650,7 @@ export function apply(ctx, rawConfig = {}) {
     if (pathname === ROUTE_PREFIX || pathname === `${ROUTE_PREFIX}/`) {
       return sendJson(res, 200, {
         name: '景深壁纸',
-        version: '2.2.0',
+        version: '2.3.0',
         api: `${ROUTE_PREFIX}/api`,
         capabilities: { generative: sdxlReady() && torchReady(), anime: existsModel(ANIME_MATTE_MODEL) || existsModel(HR_MODEL) },
       });
@@ -592,8 +684,18 @@ export function apply(ctx, rawConfig = {}) {
       return sendJson(res, 200, health);
     }
     if (pathname === `${ROUTE_PREFIX}/api/jobs` && method === 'GET') {
-      const jobsList = await listJobs(config.historyLimit);
-      return sendJson(res, 200, { jobs: jobsList, active: [...jobs.values()].filter((j) => !j._settled).map(jobView) });
+      const sort = url.searchParams.get('sort') === 'oldest' ? 'oldest' : 'newest';
+      const rawLimit = url.searchParams.get('limit');
+      const rawOffset = url.searchParams.get('offset');
+      const result = await queryJobs({
+        sort,
+        limit: rawLimit === null ? config.historyLimit : rawLimit,
+        offset: rawOffset === null ? 0 : rawOffset,
+      });
+      return sendJson(res, 200, {
+        ...result,
+        active: [...jobs.values()].filter((j) => !j._settled).map(jobView),
+      });
     }
     if (pathname === `${ROUTE_PREFIX}/api/jobs` && method === 'POST') {
       let body;
@@ -654,6 +756,14 @@ export function apply(ctx, rawConfig = {}) {
           },
         });
       }
+      if (rest === '' && method === 'DELETE') {
+        try {
+          await deleteJob(id);
+          return sendJson(res, 200, { deleted: true, id });
+        } catch (error) {
+          return sendJson(res, error.status || 500, { error: error.message || '删除失败', code: error.code || 'delete-failed' });
+        }
+      }
       if (rest === 'cancel' && method === 'POST') {
         const cancelled = cancelJob(id);
         if (!cancelled) return sendJson(res, 409, { error: '任务不在运行中，无法取消。' });
@@ -711,7 +821,7 @@ export function apply(ctx, rawConfig = {}) {
     const tool = {
       name: 'depth_wallpaper',
       description:
-        '景深壁纸 2.2：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。2.2 二次元增强：检测到明显漏抠时自动做头部/袖摆局部二次抠图 + 等比构图复核，补回长发、大袖摆与裙摆；未填写背景描述时用本地场景识别（樱花、窗、沙发等）约束背景补全，使其更符合原图逻辑。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟（二次元触发自动精修时约 9–11 分钟），fast 档约 2.5–4 分钟。注意：运行期间内存 / CPU 占用会明显升高（16 GB 内存实测接近占满），GPU 利用率偏低属正常，大图显存可能接近 8 GB；完整运行时约占 10.9 GB 硬盘，历史输出不会自动清理。',
+        '景深壁纸 2.3：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。2.2 二次元增强：检测到明显漏抠时自动做头部/袖摆局部二次抠图 + 等比构图复核，补回长发、大袖摆与裙摆；未填写背景描述时用本地场景识别（樱花、窗、沙发等）约束背景补全，使其更符合原图逻辑。2.3 起界面「最近生成」支持按时间（最新 / 最早在前）排序、加载更多与逐条删除；删除会一并移除磁盘上的该次任务目录，运行中的任务不可删除。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟（二次元触发自动精修时约 9–11 分钟），fast 档约 2.5–4 分钟。注意：运行期间内存 / CPU 占用会明显升高（16 GB 内存实测接近占满），GPU 利用率偏低属正常，大图显存可能接近 8 GB；完整运行时约占 10.9 GB 硬盘，历史输出不会自动清理，可在「最近生成」中逐条删除。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -865,8 +975,10 @@ export function apply(ctx, rawConfig = {}) {
     const service = {
       defaultOutputDir,
       listJobs,
+      queryJobs,
       startJob,
       cancelJob,
+      deleteJob,
       getJob: (id) => {
         const job = jobs.get(id);
         return job ? jobView(job) : null;

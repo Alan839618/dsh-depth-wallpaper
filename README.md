@@ -1,4 +1,4 @@
-# 景深壁纸 2.2 · DSH 插件
+# 景深壁纸 2.3 · DSH 插件
 
 把一张含人物的 **真人照片或二次元插画** 拆成用于 **小米手机景深壁纸** 的两张同尺寸图片：
 
@@ -9,7 +9,19 @@
 
 > **反馈与安全**：遇到 Bug、兼容性问题或想提新功能，请到 [GitHub Issues](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（插件弹窗底部也有「反馈问题」入口）；使用问题、心得与作品可以发到 [Discussions](https://github.com/Alan839618/dsh-depth-wallpaper/discussions)。**发现安全漏洞请不要公开提交 Issue**，请使用 [私密漏洞报告](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)，详见 [SECURITY.md](SECURITY.md)。
 
-> **⚠️ 资源占用提示（先看，避免惊慌）**：生成时 **内存和 CPU 占用会明显升高**——16 GB 内存的机器实测物理内存会接近占满，Windows 会大量使用页面文件（虚拟内存，`C:\pagefile.sys`），所以**硬盘占用也会临时上涨**；**GPU 利用率偏低是正常的**（高清抠图在 CPU 上跑，SDXL 用 CPU offload 按需把模型搬上显卡），**显存峰值：SDXL 约 3.2–3.6 GB，大图上采样阶段可达约 7.8 GB（8 GB 卡接近占满但能完成）**。完整运行时约 **10.9 GB** 硬盘（2.2 新增约 0.36 GB 的本地场景识别模型）；历史输出不会自动清理。这不是卡死或泄漏，任务结束后内存会释放。详见 [资源占用与注意事项](#资源占用与注意事项)。
+> **⚠️ 资源占用提示（先看，避免惊慌）**：生成时 **内存和 CPU 占用会明显升高**——16 GB 内存的机器实测物理内存会接近占满，Windows 会大量使用页面文件（虚拟内存，`C:\pagefile.sys`），所以**硬盘占用也会临时上涨**；**GPU 利用率偏低是正常的**（高清抠图在 CPU 上跑，SDXL 用 CPU offload 按需把模型搬上显卡），**显存峰值：SDXL 约 3.2–3.6 GB，大图上采样阶段可达约 7.8 GB（8 GB 卡接近占满但能完成）**。完整运行时约 **10.9 GB** 硬盘（2.2 新增约 0.36 GB 的本地场景识别模型）；历史输出不会自动清理（可在「最近生成」里按时间排序、逐条删除）。这不是卡死或泄漏，任务结束后内存会释放。详见 [资源占用与注意事项](#资源占用与注意事项)。
+
+## 2.3 新增：最近生成可排序、可删除
+
+2.2 的图像效果保持不变；2.3 只增加历史管理，不改变抠图 / 背景重建流程，不新增模型，完整运行时仍约 10.9 GB。
+
+| 方面 | 2.2 | 2.3 |
+| --- | --- | --- |
+| **按时间排序** | 固定最新在前 | 「最近生成」标题右侧可切换 **最新在前 / 最早在前**，按任务创建时间（`meta.json` 的 `createdAt`）排序；选择记在本机浏览器里 |
+| **查看更多历史** | 只返回前 `historyLimit` 条（默认 12），更早的目录只能去资源管理器翻 | 标题旁显示 **总条数**；`historyLimit` 改为首屏条数，可点 **加载更多** 继续看更早的结果；单次接口与界面最多加载 2000 条 |
+| **删除旧结果** | 只能手动删任务目录 | 每张结果卡右上角的 **删除** 按钮 → 卡片内 **二次确认** → 删除整次任务目录（人物层、场景层、ZIP、alpha、输入副本、日志、meta），磁盘空间立即释放，**无法恢复** |
+| **安全边界** | — | 运行中的任务不能删（409）；只能删除输出根目录里带完整 `meta.json` + 两层 PNG 的历史任务；路径穿越 / 其它目录 / 不完整目录一律拒绝 |
+| **接口** | `GET /api/jobs` | `GET /api/jobs?sort=newest\|oldest&limit=&offset=` 返回 `{ jobs, total, offset, limit, sort, active }`；`DELETE /api/jobs/:id` 删除一条历史结果。无参数调用与 2.2 行为兼容 |
 
 ## 2.2 升级了什么（相对 2.1 速览）
 
@@ -54,6 +66,7 @@
 - **支持二次元**：自动识别真人 / 二次元；二次元快速档用 ISNet Anime，高清档用 BiRefNet HR 2048 保住发丝并再用 ISNet 过滤花丛等误识别块；提示词自动切换为动漫风格。可手动指定类型覆盖判断。
 - **二次元自动局部精修（2.2）**：ISNet 主体面积 ≥ BiRefNet ×1.30 且漏识区域 ≥0.6% 画面时，自动按人物位置裁出「头部/发丝」「袖摆/上身」两块局部图重跑 BiRefNet HR 2048，再用等比 letterbox 整图复核，补回被 2048² 压扁漏掉的长发、大袖摆与裙摆；ISNet / BiRefNet 高置信区做距离门控补充（只接受距主体 ≤ 0.07×短边的补丁）与连通域清理，裁剪边羽化。真人 / 未触发的图不受影响；`--no-anime-refine` 可关闭。
 - **场景感知的背景补全（2.2）**：本地 WD ViT Tagger v3 对「原图 + 人物涂灰图」做场景标签识别，只用白名单里的场景词（樱花、树枝、窗、沙发、东方建筑、花瓣…）作为 SDXL 提示词，并加「no humans / scenery」与人物、衣料负面词；背景清理区还会把紧贴人物的高置信衣物残片一起纳入重画，避免背景被补成衣服。留空背景描述时自动启用；填写了描述仍以用户描述为准；`--no-scene-tags` 可关闭。
+- **历史管理（2.3）**：「最近生成」支持按时间（最新 / 最早在前）排序、显示总数并「加载更多」（`historyLimit` 只是首屏条数）；每张卡片可二次确认后逐条删除，删除会连同磁盘上的整个任务目录（两层 PNG、ZIP、alpha、输入副本、日志、meta）一起移除；运行中的任务不可删除，不是历史结果的目录不会被误删。排序、加载更多不会删除任何文件。
 - **可选背景描述**：填写“海边、蓝天、白色浪花”“白云、海平线、平静的海面”等中文场景词（内置常见词映射），或直接写英文提示词。留空则依据周围画面自动延展。
 - **体积大幅减小**：SDXL UNet 默认做 int8 weight-only 量化（4.9GB → 2.45GB，画质几乎无损）；ONNX Runtime 复用 PyTorch 自带的 CUDA 库，删除重复的 nvidia-* 包；移除未使用的 OpenCV 与 torch 构建文件。完整运行时从 **16.4GB → 10.5GB**，插件代码本身不足 1MB。
 - **兼容回退**：无 CUDA / PyTorch / SDXL 时自动回到 1.0 的 LaMa 兼容模式（较平滑）；仍支持 `engine=classic` 强制兼容模式。
@@ -69,7 +82,7 @@
 | Python | 3.10（`py -3.10` 可在 PATH 中调用，或通过 `-Python` 指定 `python.exe`） |
 | 内存 | **建议 16 GB 及以上**。16 GB 实测可完成 4096×2932 高清，但生成时物理内存会接近占满（见[资源占用](#资源占用与注意事项)）；更高内存更从容，更低内存未验证 |
 | 显卡 | NVIDIA GPU，**8 GB 显存起步**（RTX 5060 Laptop 8 GB 实测 int8 SDXL 峰值约 3.2–3.6 GB；4096×2932 大图的 Real-ESRGAN ×2 上采样阶段 `nvidia-smi` 峰值约 7.8 GB，接近占满但能完成）；更大显存更从容（未实测）；也可 `-CpuOnly` 兼容模式 |
-| 磁盘 | **约 10.9 GB** 完整生成式运行时（2.2 比 2.1 多约 0.36 GB 场景识别模型；2.0 为 16.4 GB）；首次安装 / 量化还需数 GB 临时空间与可能的页面文件增长，**建议预留 25–30 GB 可用空间**；历史输出不会自动清理 |
+| 磁盘 | **约 10.9 GB** 完整生成式运行时（2.2 比 2.1 多约 0.36 GB 场景识别模型；2.0 为 16.4 GB）；首次安装 / 量化还需数 GB 临时空间与可能的页面文件增长，**建议预留 25–30 GB 可用空间**；历史输出不会自动清理，可在「最近生成」里逐条删除 |
 | 网络 | 首次安装下载运行时与模型需要联网；之后推理完全离线 |
 
 ### 步骤
@@ -109,7 +122,7 @@
    - 界面：拖入 / 选择图片 → 选“高清重建”或“快速重建” → 选人物类型（自动 / 真人照片 / 二次元）→ 可选填写背景描述 → 开始生成 → 下载人物层 PNG、场景层 PNG 或两层 ZIP。
    - 也可以让助手调用 `depth_wallpaper` 工具，见下。
 
-> 本仓库**不包含** `runtime/`（2.2 约 10.9 GB 运行时与模型）和任何示例输出；首次使用必须完成第 2 步。模型权重不随代码再分发，而是由安装脚本从原项目 / 公开镜像下载；int8 权重由本机脚本从原 fp16 权重量化为本地派生副本。
+> 本仓库**不包含** `runtime/`（约 10.9 GB 运行时与模型）和任何示例输出；首次使用必须完成第 2 步。模型权重不随代码再分发，而是由安装脚本从原项目 / 公开镜像下载；int8 权重由本机脚本从原 fp16 权重量化为本地派生副本。
 
 ### 默认输出位置
 
@@ -127,6 +140,8 @@
         maxUploadMb: 60
         historyLimit: 12
 ```
+
+`historyLimit`（默认 12，可设 1–50）是「最近生成」**首屏**显示的条数：可以切换排序或点「加载更多」继续查看；`GET /api/jobs` 单次最多返回 2000 条，界面加载到 2000 条后不再显示「加载更多」（极旧、超出 2000 条的任务目录需在资源管理器里处理）。**排序和加载更多不会删除任何文件**；只有点击删除并确认，才会移除该次任务目录。
 
 每个任务目录包含：
 
@@ -151,6 +166,7 @@
    - 英文：`sunny beach, turquoise ocean waves, blue sky, sea foam`、`ancient forest, tall trees, moss, soft sunlight`
 5. 点击 **开始生成两层图片**；生成期间可以关闭窗口，任务会继续在后台运行，重新打开即可看进度 / 结果。
 6. 在结果卡片里分别下载，或直接下载 ZIP。
+7. 「最近生成」里可以切换 **最新在前 / 最早在前**、点 **加载更多** 查看更早的结果；点卡片右上角的删除按钮并确认，可把这次输出连同磁盘文件一起删除。当前正在查看的结果也会出现在下方列表里，可以直接删除（删除后会回到选图页）。
 
 ### `depth_wallpaper` 工具（供助手调用）
 
@@ -215,7 +231,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 | 显存（`nvidia-smi` 整卡占用，含桌面约 0.95 GB） | 0.95 GB | **SDXL 阶段 5.46 GB；ESRGAN 阶段 7.80 GB / 8.15 GB** | `meta.json` 的 `sdxlPeakVramMb` 是 PyTorch 已分配量（本次 3625 MB），不含 CUDA 上下文 / 驱动 / 其他进程 |
 | C 盘可用空间 | 145.59 GB | 145.24 GB（−0.35 GB） | 页面文件已分配 23.1 → 23.4 GB（WMI 23605 → 23967 MB）；系统记录的历史峰值使用约 18.8 GB |
 | 本次总用时 | — | 5 分 44 秒（344.5 s） | 同一张图此前为 4 分 58 秒；本次 SDXL 加载 / 生成偏慢（26.5 s / 131.9 s，此前 11.5 s / 107.3 s），耗时随系统负载与缓存状态波动 |
-| 输出文件 | — | 约 21 MB | 场景 5.2 + 人物 5.0 + ZIP 10.2 + alpha 0.4 MB；每个任务还保留一份输入副本（约 0.6 MB）；历史任务不会自动删除 |
+| 输出文件 | — | 约 21 MB | 场景 5.2 + 人物 5.0 + ZIP 10.2 + alpha 0.4 MB；每个任务还保留一份输入副本（约 0.6 MB）；历史任务不会自动删除，可在「最近生成」里逐条删除（删除整次任务目录、无法恢复） |
 
 ### 为什么会这样？
 
@@ -223,14 +239,14 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **SDXL 使用 CPU offload**：`enable_model_cpu_offload()` 让 UNet / 文本编码器 / VAE 常驻系统内存，按子模块搬到显卡。这样 8 GB 显存能跑 3MP 生成，但内存占用仍高、模块切换时 GPU 要等 CPU。真正去噪时 GPU 可以跑满 100%。
 - **Real-ESRGAN ×2 是显存峰值**：在 CUDA 上把生成背景放大到约 12MP 时，`nvidia-smi` 看到接近 8 GB（7.8 / 8.15 GB）；加载 ONNX session 的前约 30 秒 GPU 也接近空闲，随后推理阶段才跑满。处理较小的图时这部分会低很多。
 - **GPU 利用率低 ≠ 显卡没干活**：一次高清任务里，约 1.6–2.4 分钟是 CPU 抠图（GPU 空闲），随后 SDXL 生成约 2 分钟（其中提示词编码 / 初始准备阶段 GPU 也不忙），最后 ESRGAN 约 1 分钟（前约 30 秒在加载）。整次运行平均 GPU 利用率约 44%；**在 SDXL 去噪或 ESRGAN 推理时打开任务管理器 / `nvidia-smi` 会看到 100%**。任务管理器的默认 GPU 图表可能显示 3D 引擎，CUDA 计算可切换到 Cuda / Compute 引擎查看。
-- **磁盘不是模型“越用越大”**：完整运行时约 10.9 GB 是固定的；运行期间主要增长的是页面文件；输出每个任务约 15–22 MB（取决于分辨率与图片内容），且**不会自动清理**（`historyLimit` 只控制「最近生成」列表显示几条，不删除旧目录）。
+- **磁盘不是模型“越用越大”**：完整运行时约 10.9 GB 是固定的；运行期间主要增长的是页面文件；输出每个任务约 15–22 MB（取决于分辨率与图片内容），且**不会自动清理**（`historyLimit` 只控制「最近生成」首屏显示几条，不删除旧目录；可在「最近生成」里按时间排序、加载更多并逐条删除，删除会移除整个任务目录）。
 - **任务结束后会恢复**：Python 推理进程退出后物理内存立即回落；页面文件已分配空间可能暂时保持较大，由 Windows 自行回收（历史峰值使用约 18.8 GB，本机当前已分配约 23.4 GB），这不是插件持续占用。
 
 ### 使用建议
 
 - 生成前保存手头工作，尽量关闭浏览器、游戏、剪辑等占内存的程序；**一次只运行一个任务**（两个高清任务并行很可能直接内存不足）。生成期间可以关闭弹窗（任务继续在后台），但不要退出 DSH。
 - **内存 / 显存紧张时优先选快速档**（抠图分辨率 1024，内存压力明显低于高清档的 2048）或先缩小原图再处理（会降低输出分辨率）。大尺寸图的 Real-ESRGAN 上采样阶段对显存要求最高，8 GB 卡上尽量不要再开其他占显存的程序。
-- 如果 C 盘空间紧张，可在 Windows「系统属性 → 高级 → 性能设置 → 高级 → 虚拟内存」把页面文件交给系统自动管理或放到空间更充足的盘；定期清理输出目录和临时文件。**不要**在任务运行时删除 `C:\pagefile.sys` 或任务目录。
+- 如果 C 盘空间紧张，可在 Windows「系统属性 → 高级 → 性能设置 → 高级 → 虚拟内存」把页面文件交给系统自动管理或放到空间更充足的盘；定期在「最近生成」里删除不再需要的旧结果（或清理输出目录和临时文件）。**不要**在任务运行时删除 `C:\pagefile.sys` 或任务目录。
 - 若经常处理 4096×2932 这类大图或希望同时做别的事，**32 GB 内存 + 12 GB 以上显存**会更从容（更大配置未实测）；16 GB 内存 + 8 GB 显存可以跑完，但已接近当前流程的上限。
 
 ### 运行时体积（2.0 → 2.1）
@@ -267,6 +283,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **自动类型识别**：MobileNetV3 轻量分类器；厚涂、写实系插画、3D 渲染、黑白稿可能被误判为真人。可手动覆盖。
 - **细长道具容易漏抠**：角色手持的长刀、法杖、飘带等若不在 alpha 内，会留在背景层，并在重建时被连接成一条线。可先用图像工具把道具纳入蒙版，或在背景描述里避开该区域。
 - 自动抠图针对“显著人物”；多人合影通常保留所有被识别到的人物；宠物、玩偶、雕像也可能被当主体；人物被严重遮挡、与背景颜色几乎一致或处于超广角边缘时蒙版可能不完整。
+- **删除历史结果不可恢复**：删除会直接移除该次任务目录（人物层、场景层、ZIP、alpha、输入副本、日志、meta），**不进入回收站**；运行中的任务不能删除。正在查看的结果也会显示在下方列表里，可直接删除；删除后回到选图页。
 - 本插件不是小米官方工具，不直接写入系统壁纸。把两张 PNG 用于手机「景深壁纸 / 双层壁纸」时，请保持同尺寸、不要单独缩放或裁剪；不同 MIUI / HyperOS 版本入口名称与支持情况不同。
 - 输入上限 4500 万像素、单文件 60 MB（可配置）。依赖 NVIDIA CUDA 12.x 与 8 GB 级显存；CPU-only 只能走较平滑的 LaMa 兼容模式。
 
@@ -323,7 +340,8 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **资源占用实测**（4096×2932 二次元高清，1 秒采样）：系统物理内存峰值 15.8 / 15.8 GB（100%，最低可用约 7 MB），提交内存峰值 39.0 GB；GPU 整次平均利用率 44%，SDXL 去噪时 100%；`nvidia-smi` 显存峰值 7.80 / 8.15 GB（Real-ESRGAN 阶段，SDXL 阶段 5.46 GB）；C 盘页面文件已分配 23.1 → 23.4 GB；任务结束后物理内存回落至 5.5 GB。详见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 - 独立清晰度复算（遮罩核心区拉普拉斯方差）：真人 10.98 → **31.56**，动漫 2.28 → **12.76**（2.1 约为 2.0 的 2.9× / 5.6×）。
 - HTTP API 端到端：health（含 int8 就绪）→ fast 真人任务 → 轮询完成 → 列表 → 三个预览资源 → ZIP / 人物层下载 → 取消第二个任务；**通过**（结果与耗时见验证记录）。
-- 手动在 Windows 上检查了 2.1 的预览图、100% 边界裁剪和二次元天空裁剪；**UI 截图级验收仍未完成**（执行环境无法访问 DSH 窗口截图）；已通过槽位注册、Client 模块 smoke test、HTTP API E2E 与 Host 工具注册检查验证接口链路。
+- **2.3 历史管理**：独立临时输出目录上跑历史 API 测试（排序 / 分页 / 删除 / 安全边界 / 运行中 409）47 项检查通过；另经独立评审自建 UI probe 61 项 / 安全 probe 12 项复测通过；客户端 locale key parity 与模块 smoke test 通过；Host 工具列表实时读到 2.3 描述、`shell.overlay` 中 `depth-wallpaper-dialog` 与 `conversation.composer.dock` 中 `depth-wallpaper-entry` 活跃。**2.3 界面截图级验收未完成**（CUA 应用授权在本轮超时）；接口与代码验收见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+- 2.1 / 2.2 的预览图、100% 边界裁剪和二次元天空裁剪已人工检查；历史版本曾记录「UI 截图级验收未完成」，2.3 仍受同一限制。
 
 ## 开发 / 文件结构
 
@@ -359,12 +377,12 @@ dsh-depth-wallpaper/
 
 ## English overview
 
-**Depth Wallpaper 2.2** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. Version 2.2 focuses on anime illustrations: when BiRefNet clearly under-segments (ISNet subject area ≥1.30×), it automatically re-mattes local hair and sleeve crops, reviews the outline with an aspect-preserving letterbox pass, and lets a local WD ViT Tagger v3 describe visible scenery (cherry blossoms, window, couch…) to steer SDXL behind the removed character; the background cleanup mask may extend slightly beyond the person alpha. Version 2.1 removed the 2.0 ghost-person silhouette, LaMa smears, blurry 1 MP upscaling and visible boundary jumps, and shrank the complete runtime from about 16.4 GB to 10.5 GB. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. **Heads-up — this is expected:** generation is heavy on RAM and CPU (physical memory can be nearly full on a 16 GB machine and Windows may grow its page file), GPU utilisation is low by design (matting runs on the CPU and SDXL uses CPU offload), VRAM peaks at about 3.2–3.6 GB for SDXL and up to about 7.8 GB during the 12 MP Real-ESRGAN upscale on large images, and the full runtime takes about 10.9 GB of disk. Old outputs are not deleted automatically. Measurements are in the resource section above. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
+**Depth Wallpaper 2.3** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. Version 2.2 focuses on anime illustrations: when BiRefNet clearly under-segments (ISNet subject area ≥1.30×), it automatically re-mattes local hair and sleeve crops, reviews the outline with an aspect-preserving letterbox pass, and lets a local WD ViT Tagger v3 describe visible scenery (cherry blossoms, window, couch…) to steer SDXL behind the removed character; the background cleanup mask may extend slightly beyond the person alpha. Version 2.3 adds history management to the Recent results panel: sort by time (newest / oldest first), load more results than the first page, and delete individual results together with their whole job folder on disk. Version 2.1 removed the 2.0 ghost-person silhouette, LaMa smears, blurry 1 MP upscaling and visible boundary jumps, and shrank the complete runtime from about 16.4 GB to 10.5 GB. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. **Heads-up — this is expected:** generation is heavy on RAM and CPU (physical memory can be nearly full on a 16 GB machine and Windows may grow its page file), GPU utilisation is low by design (matting runs on the CPU and SDXL uses CPU offload), VRAM peaks at about 3.2–3.6 GB for SDXL and up to about 7.8 GB during the 12 MP Real-ESRGAN upscale on large images, and the full runtime takes about 10.9 GB of disk. Old outputs are not deleted automatically, but the Recent results panel can sort, load more and delete them one by one; deleting removes the entire job folder and cannot be undone. Measurements are in the resource section above. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
 
 ## 贡献者 / Contributors
 
 - **Alan839618** — 项目作者、维护者
-- **DeepSeek Harness AI 助手（lead）** — 2.0 / 2.1 / 2.2 版实现、样图验证、文档与发布准备（AI 编程助手）
+- **DeepSeek Harness AI 助手（lead）** — 2.0 / 2.1 / 2.2 / 2.3 版实现、样图验证、文档与发布准备（AI 编程助手）
 
 > GitHub 的 Contributors 列表按已关联 GitHub 账号的提交作者自动统计；AI 助手没有 GitHub 账号，因此在这里署名致谢。
 

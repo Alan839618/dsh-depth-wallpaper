@@ -1,6 +1,37 @@
-# 验证记录 · 景深壁纸 2.2
+# 验证记录 · 景深壁纸 2.3
 
-本文件记录 2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+
+## 2.3 实测：最近生成排序 / 加载更多 / 逐条删除
+
+2.3 只改「最近生成」的历史管理与版本文案，**不重跑图像流水线**（抠图 / SDXL / ESRGAN 逻辑与 2.2 相同，运行时仍约 10.9 GB）。以下测试全部使用独立临时目录 `_depth-wallpaper-research/v23/history_test_output`，**没有触碰真实输出**（`景深壁纸输出` 仍为原 9 个任务目录）。
+
+### Host API 自动化（47 项检查全部通过）
+
+测试脚本 `_depth-wallpaper-research/v23/history_api_test.mjs` 直接 `import { apply } from '.../index.js'`，用假 ctx 捕获 `webServer` 路由并挂到一个随机端口的本地 HTTP 服务；数据是 6 个构造的任务目录（`meta.json` + 两层 PNG + ZIP + 输入 + 日志），另放 3 个非任务 / 不完整 / 非法命名目录与 1 个根文件作为安全边界。
+
+| 分组 | 覆盖内容 | 结果 |
+| --- | --- | --- |
+| 默认兼容 | `GET /api/jobs`（无参数、`historyLimit=3`）→ 最新 3 条、`total=6`、`limit=3`、`offset=0`、`sort=newest`；响应含 `active` | 通过 |
+| 排序 | `sort=oldest` 按 `meta.createdAt` 升序（其中 1 个目录名前缀时间与 `createdAt` 不一致，排序仍以 `createdAt` 为准）；两条同秒记录按 id 稳定排序 | 通过 |
+| 分页 | `limit=4&offset=0/4/99`；`sort=oldest` 不传 `limit` 用默认 3；`limit=999999` 截到 2000 并返回全部 6 条；`limit=0` 回退默认 | 通过 |
+| 非法参数 | `sort=bogus&limit=abc&offset=-5` 回退 `newest / 3 / 0`，不报错 | 通过 |
+| 删除安全 | `DELETE not-a-job` / 不完整任务 → 404 且目录保留；`DELETE ..%2F..%2Fsecret` → 404；删除不存在的合法 id → 200 幂等，不误删其它目录 | 通过 |
+| 正常删除 | 删除 1 条 → 200 `{deleted:true}`；**整个任务目录（含 input / pipeline.log / zip）消失**；列表 total 5；详情 404；资源 404；再次删除 200 幂等，total 不变；删后 `oldest` 列表顺序仍正确 | 通过 |
+| 运行中保护 | 启动真实 fast 真人任务后立即 `DELETE` → **409**「任务正在运行中」（`code=job-active`）且目录仍在；随后取消成功，任务 404 → 取消后目录被清理、列表不含它 | 通过 |
+| 服务接口 | `depthWallpaper` 服务暴露 `queryJobs` / `deleteJob`；旧 `listJobs(2)` 仍返回数组 | 通过 |
+
+### 客户端与实时插件状态
+
+- `node --check index.js client.js` 通过；`py_compile scripts/pipeline.py` 通过。
+- locale key parity：zh / en 各 **116** 个 key；`client.js` 中静态 `t('...')` 使用 114 个 key，全部有定义（新增排序 / 删除 / 加载更多 / 确认 / 错误提示等中英文案）。
+- `client_smoke.cjs` 与 `client_keys_check.cjs` 改为直接读取仓库源码后运行通过（模块 id、3 个 slot 注册、locale 注册正常）。
+- 将改动文件同步到本地插件目录后，通过 `plugin_manager set_plugin` 先禁用再启用 `include:depth-wallpaper` 触发 HMR 重载（评审修复前后各一轮，均 `application: applied`）。随后 `cordis_inspect`：
+  - Host `Tool.listTools` 中 `depth_wallpaper` 描述已为 **2.3** 文案（说明新 `index.js` 已生效）；
+  - Client `Slots.listSubTree` 中 `shell.overlay` 的 `depth-wallpaper-dialog` 与 `conversation.composer.dock` 的 `depth-wallpaper-entry` 均为 `active: true`（最后一轮重载后确认的是后者）。
+- **独立评审复核**：另一位评审 subagent 做只读审查，并在 `_depth-wallpaper-research/v23` 自建 `reviewer_ui_probe.cjs`（**61 项**）与 `reviewer_security_test.mjs`（**12 项**）；修复后全部通过。其指出的问题（删除中切换确认对象、首次加载失败叠加空状态、2000 条上限下加载更多卡死、409 两种含义、删除 active 时旧响应清空新选择、删除最后一条后焦点落到 body 等）均已修复并复测。
+- **未完成**：CUA 对 DeepSeek Harness 应用的访问授权请求**超时未获批准**，本轮无法截图或点击实际弹窗，因此**没有完成界面截图级验收**，也没有在真实页面上点过排序 / 删除按钮。界面逻辑按代码走查覆盖：排序按钮 `aria-pressed` + `localStorage` 记忆；删除按钮与打开按钮为兄弟节点（不嵌套按钮）；删除前卡片内二次确认、标题带文件名并提示不可恢复；运行中 / 失败错误显示在确认卡片内；加载更多按 `historyLimit` 为批大小请求；新任务完成 / 删除成功后以 `historyTick` 重新读取当前排序与窗口。评审后修正（并经独立 UI probe 复核）：当前查看结果也纳入列表（`total` 与卡片数一致，可直接删除并回到选图页）；首次加载失败只显示错误条、不叠加「还没有生成记录」；删除进行中禁用其它卡片的打开 / 删除 / 排序 / 加载更多并加 `aria-busy`；服务端 409 带 `code`（`job-active` / `delete-busy`）由客户端分别提示；取消 / 删除后把焦点送回触发按钮（卡片已删除则回弹窗标题，列表重载期间也不会落到 body）；删除请求返回时以 `ui.activeJobId` 判断是否仍是当前结果，删除期间点「再做一张」并选新文件不会被旧响应清空。
+- 说明：本轮共进行两轮 `plugin_manager` 禁用 / 启用（每轮各 1 次禁用 + 1 次启用），过程中没有运行中的 `depth_wallpaper` 任务；本地 9 个历史输出与 `runtime/` 均未改动。
 
 ## 2.2 实测：二次元轮廓精修 + 场景逻辑背景
 

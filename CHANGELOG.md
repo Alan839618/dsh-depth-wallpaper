@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.3.0 — 2026-12-21
+
+### Added
+
+- **最近生成 · 按时间排序**：列表标题右侧新增「最新在前 / 最早在前」分段按钮，按任务 `createdAt` 排序（同一时间按任务 id 稳定排序）；选择保存在本机 `localStorage`（key `depth-wallpaper.history-sort`）。
+- **最近生成 · 加载更多与总数**：`GET /api/jobs` 新增 `sort=newest|oldest`、`limit`、`offset` 参数，返回 `{ jobs, total, offset, limit, sort, active }`；无参数调用保持 2.2 的默认行为（最新在前、`historyLimit` 条）。`historyLimit`（默认 12，1–50）成为首屏条数，标题旁显示总条数，可点「加载更多」按批继续读取；单次最多返回 2000 条。
+- **最近生成 · 逐条删除**：每张结果卡右上角新增删除按钮（`TrashIcon`）；卡片内显示「删除「文件名」？」二次确认与不可恢复提示；确认后调用 `DELETE /api/jobs/:id`，删除该次任务目录及其中全部文件（`foreground.png`、`background.png`、`layers.zip`、`alpha.png`、输入副本、`pipeline.log`、`meta.json`），随后自动刷新列表与总数。结果页下方的「最近生成」也包含当前正在查看的结果（可直接删除；删除后回到选图页），总数与卡片数一致。
+- **删除安全边界**：运行中 / 排队中的任务返回 `409`（不删除）；仅允许删除输出根目录内、名称合法、带可读 `meta.json` 与两层 PNG 的已完成历史任务；路径穿越、非任务目录、不完整目录返回 `404` 且不删除；不跟随符号链接；重复删除同一 id 幂等成功。
+- **`depthWallpaper` 服务**：新增 `queryJobs({ sort, limit, offset })` 与 `deleteJob(id)`；原 `listJobs(limit)` 保持返回数组，兼容已有调用方。
+- **界面状态**：删除错误（如 409）显示在确认卡片内部，不覆盖列表加载错误；列表加载失败时显示错误条与「重试」（无数据时不再同时显示空状态）；排序加载期间禁用列表交互并显示忙碌状态；删除进行中禁用其它卡片的打开 / 删除 / 排序 / 加载更多，避免切换确认对象或重复删除；确认卡片标题带文件名，删除中卡片 `aria-busy`；409 区分「运行中」与「正在删除中」（服务端返回 `code=job-active` / `delete-busy`）；取消或删除完成后焦点回到触发按钮（卡片已删除则回弹窗标题）。
+- **删除当前结果的并发保护**：删除请求返回时以 `ui.activeJobId === job.id` 判断是否仍是当前结果；若删除期间已点「再做一张」并选了新文件，旧响应不会清空新选择。
+
+### Changed
+
+- **版本与文案升至 2.3**：`package.json`、`/api` 根（`version: "2.3.0"`）、`meta.json` / ZIP 说明（`2.3.0`）、弹窗副标题 / 介绍 / 徽标、插件管理器 locale 描述、`depth_wallpaper` 工具说明与 README / CHANGELOG 同步；资源提示改为「历史输出不会自动删除，可在『最近生成』里排序、逐条删除」。
+- **`client.js`**：历史加载拆为独立 effect（按 `historySort` / `historyWindow` / `historyTick` 重新读取），新任务完成时改为刷新历史而非本地 `slice(0, 12)`；`RecentJobs` 改为 `article > button.dw-history-open + button.dw-history-del` 结构，避免按钮嵌套；新增 `.dw-recent-*` / `.dw-history-confirm-*` / `.dw-seg-*` 等样式与无障碍属性（`aria-pressed`、`aria-busy`、`aria-label`、`role="alert"`）。
+- **文档**：README 新增「2.3 新增」速览表与使用步骤；`docs/VERIFICATION.md` 新增 2.3 历史管理测试记录；`cordis.patch.yml` 的 `historyLimit` 注释更新。
+
+### Verification
+
+- 独立临时输出目录上的历史 API 测试（`_depth-wallpaper-research/v23/history_api_test.mjs`）**47 项检查通过**：默认行为兼容、按 `createdAt` 排序（含 id 前缀与时间不一致、并列时间）、`limit` / `offset` 分页与 2000 上限、非法参数回退、非历史目录 / 不完整目录 / 路径穿越拒绝、整目录删除、幂等删除、运行中任务 409（含 `code=job-active`）、`plugin_manager` 热重载后 Host 工具描述读到 2.3。
+- 客户端 `node --check`、locale key parity（zh/en 各 116 key，`t()` 使用 114 key 全部有定义）、模块 smoke test 均通过；`shell.overlay` 的 `depth-wallpaper-dialog` 在重载后仍为 active。
+- 独立评审复核：一位评审 subagent 做只读审查，并自建 UI probe（**61 项**）与安全 probe（**12 项**），修复后全部通过；其指出的 8 个交互 / 可访问性边界问题（删除中切换确认对象、2000 条上限下加载更多卡死、当前结果被排除导致计数不一致、首次加载失败叠加空状态、409 两种含义、焦点归还、删除 active 时旧响应清空新选择、删除最后一条后焦点落到 body）均已修复并复测。
+- **限制**：本轮 CUA 的 DSH 应用授权请求超时，未获得窗口操作权限，因此**未完成界面截图级验收**；界面逻辑由代码审查、模块注册检查与 API 测试覆盖，详见 `docs/VERIFICATION.md`。
+
+### Known limits
+
+- 删除不可恢复（不进回收站），确认前请看清卡片与文件名；删除正在查看的结果后会回到选图页。
+- 排序按字符串记录的 ISO 时间解析排序；极旧的自定义 `meta.json` 若 `createdAt` 缺失，会退回到目录名里的时间戳。
+- 界面最多加载 2000 条历史（与 `GET /api/jobs` 的单次上限一致，排序决定取最新或最早的一端）；超过 2000 条的极旧目录不会在界面里继续加载，需在资源管理器处理。
+- 多窗口同时操作同一条历史时，另一窗口需刷新 / 重新打开后才能看到删除结果。
+
 ## 2.2.0 — 2026-12-21
 
 ### Added

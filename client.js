@@ -16,12 +16,12 @@ window.__ModuleLoader__.load({
       entryAria: '打开景深壁纸工具',
       nav: '景深壁纸',
       title: '景深壁纸',
-      subtitle: '把真人照片或二次元插画，拆成「人物层 + 场景层」两层独立图片 · 2.2 二次元轮廓与场景逻辑优化',
+      subtitle: '把真人照片或二次元插画，拆成「人物层 + 场景层」两层独立图片 · 2.2 二次元精修 · 2.3 最近生成可排序 / 删除',
       badgeLocal: '本地离线处理',
       badgeRes: '原图分辨率',
       close: '关闭',
       introTitle: '选择一张含人物的照片或二次元插画',
-      introBody: '插件会把人物连同发丝、衣摆抠成透明人物层；2.2 对二次元图新增「漏抠检测 → 局部二次抠图 → 等比构图复核」，补回长发、大袖摆与裙摆；未填写背景描述时还会自动识别可见背景里的场景元素（樱花、窗、沙发等），让 SDXL 补出的背景更符合原图逻辑。',
+      introBody: '插件会把人物连同发丝、衣摆抠成透明人物层；2.2 对二次元图新增「漏抠检测 → 局部二次抠图 → 等比构图复核」，补回长发、大袖摆与裙摆；未填写背景描述时还会自动识别可见背景里的场景元素（樱花、窗、沙发等），让 SDXL 补出的背景更符合原图逻辑。2.3 起「最近生成」可按时间（最新 / 最早在前）排序、加载更多，并逐条删除旧结果（同时删除磁盘上的该次输出文件）。',
       dropTitle: '拖入图片，或点击选择',
       dropHint: '支持 JPG / PNG / WebP / BMP · 最大 {mb} MB',
       qualityTitle: '重建档位',
@@ -54,6 +54,27 @@ window.__ModuleLoader__.load({
       recentTitle: '最近生成',
       recentEmpty: '还没有生成记录',
       recentLayers: '2 层',
+      recentCount: '共 {n} 条',
+      recentSortAria: '最近生成排序方式',
+      recentSortNewest: '最新在前',
+      recentSortOldest: '最早在前',
+      recentOpenAria: '打开「{name}」的生成结果',
+      recentDelete: '删除',
+      recentDeleteAria: '删除「{name}」这次的生成结果',
+      recentDeleteConfirm: '删除这次生成？',
+      recentDeleteConfirmName: '删除「{name}」？',
+      recentDeleteDisk: '人物层、场景层、ZIP、输入副本与日志都会从磁盘删除，无法恢复。',
+      recentDeleteYes: '确认删除',
+      recentDeleteNo: '取消',
+      recentDeleting: '正在删除…',
+      recentDeleteFailed: '删除失败，请稍后重试。',
+      recentDeleteActive: '该任务仍在生成中，请等它完成后再删除。',
+      recentDeletePending: '这条记录正在删除中，请稍候…',
+      recentLoading: '正在读取…',
+      recentLoadFailed: '读取历史记录失败，请稍后重试。',
+      recentRetry: '重试',
+      recentMore: '加载更多（还有 {n} 条）',
+      recentMoreLoading: '正在加载…',
       runningTitle: '正在制作景深壁纸',
       step1: '人物抠图',
       step1Desc: '识别轮廓、发丝与半透明边缘',
@@ -100,10 +121,10 @@ window.__ModuleLoader__.load({
       resourceTitle: '资源占用提示（正常现象）',
       resourceRam: '内存 / CPU：生成时占用会明显升高，16 GB 内存实测会接近占满（高清档 CPU 抠图阶段最明显）；请先关闭其他占内存的程序，不要同时运行多个任务。',
       resourceGpu: 'GPU / 显存：GPU 利用率偏低是正常的（人物抠图在 CPU 上跑，SDXL 用 CPU offload 按需加载）；SDXL 显存峰值约 3.2–3.6 GB，大图上采样阶段 nvidia-smi 可能显示约 7.8 GB（8 GB 卡接近占满但能完成）。',
-      resourceDisk: '硬盘：完整运行时约占 10.9 GB（2.2 新增约 360 MB 的本地场景识别模型）；内存紧张时 Windows 页面文件（虚拟内存）会临时变大，首次安装 / 量化也会额外占用；历史输出不会自动清理，可定期删除旧任务目录。',
+      resourceDisk: '硬盘：完整运行时约占 10.9 GB（2.2 新增约 360 MB 的本地场景识别模型）；内存紧张时 Windows 页面文件（虚拟内存）会临时变大，首次安装 / 量化也会额外占用；历史输出不会自动删除，可以在「最近生成」里按时间排序、逐条删除并释放磁盘（会永久删除该次输出的全部文件）。',
       qualityHighShort: '高清重建',
       qualityFastShort: '快速重建',
-      badgeGen: '2.2 · 二次元轮廓与场景逻辑优化',
+      badgeGen: '2.3 · 最近生成可排序 / 删除',
       previewFgAlt: '人物层预览：透明背景上的抠出人物',
       previewBgAlt: '场景层预览：补全后的完整背景',
       uploadingFailed: '上传失败，请重试。',
@@ -113,12 +134,12 @@ window.__ModuleLoader__.load({
       entryAria: 'Open depth wallpaper tool',
       nav: 'Depth wallpaper',
       title: 'Depth wallpaper',
-      subtitle: 'Split a photo or anime illustration into two aligned layers · 2.2 anime outline & scene-logic refinements',
+      subtitle: 'Split a photo or anime illustration into two aligned layers · 2.2 anime refinements · 2.3 sortable, deletable recent results',
       badgeLocal: 'On-device',
       badgeRes: 'Original resolution',
       close: 'Close',
       introTitle: 'Choose a photo or anime illustration with a character',
-      introBody: 'The character — including hair and clothing edges — is cut out as a transparent layer. Version 2.2 adds an anime rescue pass (leak detection → local re-matting → aspect-preserving review) to recover long hair, big sleeves and hem; when no background description is given it also reads the visible scene (cherry blossoms, window, couch…) to steer SDXL so the rebuilt background fits the original scene logic.',
+      introBody: 'The character — including hair and clothing edges — is cut out as a transparent layer. Version 2.2 adds an anime rescue pass (leak detection → local re-matting → aspect-preserving review) to recover long hair, big sleeves and hem; when no background description is given it also reads the visible scene (cherry blossoms, window, couch…) to steer SDXL so the rebuilt background fits the original scene logic. Version 2.3 adds history management: sort Recent results by time (newest / oldest first), load more, and delete individual results together with their files on disk.',
       dropTitle: 'Drop an image here, or click to choose',
       dropHint: 'JPG / PNG / WebP / BMP · up to {mb} MB',
       qualityTitle: 'Reconstruction quality',
@@ -151,6 +172,27 @@ window.__ModuleLoader__.load({
       recentTitle: 'Recent results',
       recentEmpty: 'No results yet',
       recentLayers: '2 layers',
+      recentCount: '{n} total',
+      recentSortAria: 'Sort recent results',
+      recentSortNewest: 'Newest first',
+      recentSortOldest: 'Oldest first',
+      recentOpenAria: 'Open the result for {name}',
+      recentDelete: 'Delete',
+      recentDeleteAria: 'Delete the result for {name}',
+      recentDeleteConfirm: 'Delete this result?',
+      recentDeleteConfirmName: 'Delete “{name}”?',
+      recentDeleteDisk: 'Person layer, scene layer, ZIP, input copy and logs are removed from disk. This cannot be undone.',
+      recentDeleteYes: 'Delete forever',
+      recentDeleteNo: 'Cancel',
+      recentDeleting: 'Deleting…',
+      recentDeleteFailed: 'Could not delete this result. Please try again.',
+      recentDeleteActive: 'This job is still running. Wait until it finishes before deleting.',
+      recentDeletePending: 'This result is already being deleted. Please wait…',
+      recentLoading: 'Loading…',
+      recentLoadFailed: 'Could not load recent results. Please try again.',
+      recentRetry: 'Retry',
+      recentMore: 'Load more ({n} left)',
+      recentMoreLoading: 'Loading…',
       runningTitle: 'Creating your depth wallpaper',
       step1: 'Person matte',
       step1Desc: 'Outline, hair and soft edges',
@@ -197,10 +239,10 @@ window.__ModuleLoader__.load({
       resourceTitle: 'Resource use (this is expected)',
       resourceRam: 'RAM / CPU: use rises sharply during a run — on a 16 GB machine memory can be nearly full (worst during the high-quality CPU matte). Close other memory-heavy apps and do not run several jobs at once.',
       resourceGpu: 'GPU / VRAM: low GPU utilisation is normal (matting runs on the CPU and SDXL uses CPU offload). SDXL peaks at about 3.2–3.6 GB; the upscale stage for large images can show about 7.8 GB in nvidia-smi, nearly filling an 8 GB card (it completes in our tests).',
-      resourceDisk: 'Disk: the full runtime is about 10.9 GB (2.2 adds a ~360 MB local scene-recognition model). When RAM is tight Windows may grow its page file (virtual memory); the first install / quantization also needs temporary space. Old results are not deleted automatically — remove old job folders when needed.',
+      resourceDisk: 'Disk: the full runtime is about 10.9 GB (2.2 adds a ~360 MB local scene-recognition model). When RAM is tight Windows may grow its page file (virtual memory); the first install / quantization also needs temporary space. Old results are not deleted automatically, but you can sort them by time and delete them one by one under Recent results to free disk space (this permanently removes every file of that result).',
       qualityHighShort: 'High-quality rebuild',
       qualityFastShort: 'Fast rebuild',
-      badgeGen: '2.2 · anime outline & scene-logic refinements',
+      badgeGen: '2.3 · sortable & deletable results',
       previewFgAlt: 'Person layer preview on a checkerboard',
       previewBgAlt: 'Scene layer preview with reconstructed background',
       uploadingFailed: 'Upload failed. Please try again.',
@@ -295,6 +337,15 @@ window.__ModuleLoader__.load({
       const s = seconds % 60;
       return s ? `${m} 分 ${s} 秒` : `${m} 分钟`;
     }
+    const HISTORY_SORT_KEY = 'depth-wallpaper.history-sort';
+    const HISTORY_MAX_ROWS = 2000;
+    function readHistorySort() {
+      try {
+        return window.localStorage.getItem(HISTORY_SORT_KEY) === 'oldest' ? 'oldest' : 'newest';
+      } catch {
+        return 'newest';
+      }
+    }
     function stepFor(job) {
       const stage = String(job?.stage || '');
       if (['engine_load', 'engine_ready', 'inpaint_load', 'inpaint', 'blend', 'detail', 'upscale'].includes(stage)) return 2;
@@ -306,7 +357,7 @@ window.__ModuleLoader__.load({
 .dw-entry { display:flex; justify-content:center; padding:1px 0 0; }
 .dw-entry-btn { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:999px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; line-height:1; cursor:pointer; transition:background .15s,border-color .15s,color .15s; }
 .dw-entry-btn:hover { color:var(--dsw-alias-label-primary); border-color:var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); }
-.dw-entry-btn:focus-visible, .dw-btn:focus-visible, .dw-icon-btn:focus-visible, .dw-history-card:focus-visible, .dw-option:focus-visible, .dw-drop:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
+.dw-entry-btn:focus-visible, .dw-btn:focus-visible, .dw-icon-btn:focus-visible, .dw-history-open:focus-visible, .dw-history-del:focus-visible, .dw-history-confirm-btn:focus-visible, .dw-seg-btn:focus-visible, .dw-option:focus-visible, .dw-drop:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
 .dw-backdrop { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(0,0,0,.5); background:color-mix(in srgb, var(--dsw-alias-bg-base) 58%, rgba(0,0,0,.72)); pointer-events:auto; }
 .dw-modal { width:min(980px,100%); max-height:calc(100vh - 48px); overflow:auto; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:1px solid var(--dsw-alias-border-l1); border-radius:18px; box-shadow:0 24px 80px rgba(0,0,0,.32); overscroll-behavior:contain; }
 .dw-modal:focus { outline:none; }
@@ -413,9 +464,25 @@ window.__ModuleLoader__.load({
 .dw-layer-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:11px 13px 13px; }
 .dw-layer-desc { flex:1 1 130px; margin:0; font-size:12px; line-height:1.55; color:var(--dsw-alias-label-secondary); }
 .dw-section-title { margin:20px 0 10px; font-size:13px; font-weight:600; }
-.dw-history { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:10px; }
-.dw-history-card { display:block; width:100%; padding:0; overflow:hidden; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-base); color:inherit; font:inherit; text-align:left; cursor:pointer; transition:border-color .15s,transform .15s; }
+.dw-recent-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; margin:20px 0 10px; }
+.dw-recent-title { display:flex; align-items:baseline; gap:8px; margin:0; font-size:13px; font-weight:600; }
+.dw-recent-count { font-size:11px; font-weight:400; color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
+.dw-seg { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-2); }
+.dw-seg-btn { border:none; border-radius:6px; padding:5px 9px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11.5px; line-height:1.2; white-space:nowrap; cursor:pointer; transition:background .15s,color .15s; }
+.dw-seg-btn:hover { color:var(--dsw-alias-label-primary); }
+.dw-seg-btn[aria-pressed="true"] { background:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); font-weight:600; }
+.dw-seg-btn:disabled { opacity:.5; cursor:not-allowed; }
+.dw-recent-loading { opacity:.62; pointer-events:none; }
+.dw-recent-note { margin:0; padding:7px 0; font-size:12px; color:var(--dsw-alias-label-secondary); }
+.dw-recent-more { display:flex; justify-content:center; margin-top:11px; }
+.dw-recent-error { margin:0 0 10px; }
+.dw-history { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:10px; align-items:start; }
+.dw-history-card { position:relative; overflow:hidden; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-base); color:inherit; transition:border-color .15s,transform .15s; }
 .dw-history-card:hover { border-color:var(--dsw-alias-brand-primary); transform:translateY(-1px); }
+.dw-history-card.dw-history-confirming { border-color:var(--dsw-alias-state-error-primary); transform:none; }
+.dw-history-open { display:block; width:100%; padding:0; border:none; border-radius:12px; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.dw-history-open:focus-visible { outline-offset:-2px; }
+.dw-history-open:disabled { cursor:default; }
 .dw-history-thumb { position:relative; height:88px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .dw-history-thumb > img { display:block; width:100%; height:100%; object-fit:cover; }
 .dw-history-fg { position:absolute; left:7px; bottom:7px; width:38px; height:38px; padding:2px; overflow:hidden; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; }
@@ -423,6 +490,17 @@ window.__ModuleLoader__.load({
 .dw-history-meta { padding:8px 10px 9px; }
 .dw-history-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:550; }
 .dw-history-sub { margin-top:2px; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.dw-history-del { position:absolute; top:6px; right:6px; z-index:2; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:1px solid rgba(255,255,255,.32); border-radius:8px; background:rgba(16,18,24,.62); color:#fff; cursor:pointer; opacity:.88; transition:opacity .15s,background .15s,border-color .15s; }
+.dw-history-del:hover { opacity:1; background:rgba(190,44,44,.94); border-color:rgba(255,255,255,.5); }
+.dw-history-del:disabled { opacity:.5; cursor:not-allowed; }
+.dw-history-confirm { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-height:134px; box-sizing:border-box; padding:10px 9px; background:var(--dsw-alias-bg-layer-2); text-align:center; }
+.dw-history-confirm-title { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:600; line-height:1.35; color:var(--dsw-alias-label-primary); }
+.dw-history-confirm-text { font-size:11px; line-height:1.45; color:var(--dsw-alias-label-secondary); }
+.dw-history-confirm-error { font-size:11px; font-weight:550; line-height:1.4; color:var(--dsw-alias-state-error-primary); }
+.dw-history-confirm-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:5px; margin-top:3px; }
+.dw-history-confirm-btn { display:inline-flex; align-items:center; justify-content:center; min-height:30px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; padding:5px 10px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:1.25; cursor:pointer; }
+.dw-history-confirm-btn:disabled { opacity:.55; cursor:not-allowed; }
+.dw-history-confirm-del { background:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-bg-base); font-weight:600; }
 .dw-error { display:flex; flex-direction:column; align-items:center; text-align:center; padding:18px 0 8px; }
 .dw-error-icon { width:48px; height:48px; display:flex; align-items:center; justify-content:center; border:1px solid var(--dsw-alias-state-error-primary); border-radius:50%; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-state-error-primary); }
 .dw-error-title { margin:13px 0 5px; font-size:16px; font-weight:600; }
@@ -518,6 +596,13 @@ window.__ModuleLoader__.load({
         'svg',
         { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
         h('path', { d: 'M8 2v8M4.8 7.2L8 10.4l3.2-3.2M2.5 13.5h11' }),
+      );
+    }
+    function TrashIcon() {
+      return h(
+        'svg',
+        { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('path', { d: 'M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7M6.5 7l.9 12.2c.1.9.8 1.6 1.7 1.6h5.8c.9 0 1.6-.7 1.7-1.6L17.5 7M10 11v6M14 11v6' }),
       );
     }
     function LockIcon() {
@@ -659,43 +744,179 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function RecentJobs({ t, jobs, onOpen, excludeId }) {
-      const visible = jobs.filter((job) => job.id !== excludeId);
-      if (!visible.length) return null;
+    function RecentJobs({ t, history, onOpen }) {
+      const jobs = Array.isArray(history?.jobs) ? history.jobs : [];
+      const total = Number.isFinite(Number(history?.total)) ? Number(history.total) : jobs.length;
+      const sort = history?.sort === 'oldest' ? 'oldest' : 'newest';
+      const error = history?.error || '';
+      const loading = Boolean(history?.loading);
+      const loadingMore = Boolean(history?.loadingMore);
+      const pendingId = history?.deleteTargetId || '';
+      const deletingId = history?.deletingId || '';
+      const busy = Boolean(deletingId);
+      const remaining = Math.max(0, Math.min(total, HISTORY_MAX_ROWS) - jobs.length);
+      if (!jobs.length && !error && !loading) return null;
+      const sortOptions = [
+        { id: 'newest', label: t('recentSortNewest') },
+        { id: 'oldest', label: t('recentSortOldest') },
+      ];
       return h(
         'div',
-        null,
-        h('div', { className: 'dw-section-title' }, t('recentTitle')),
+        { className: 'dw-recent', 'aria-busy': loading || busy ? 'true' : 'false' },
         h(
           'div',
-          { className: 'dw-history' },
-          ...visible.map((job) =>
-            h(
-              'button',
-              { key: job.id, type: 'button', className: 'dw-history-card', onClick: () => onOpen(job), title: t('recentTitle') },
-              h(
-                'span',
-                { className: 'dw-history-thumb', style: { display: 'block' } },
-                h('img', { src: `${API}/jobs/${encodeURIComponent(job.id)}/asset/background.png`, alt: '', loading: 'lazy' }),
-                h(
-                  'span',
-                  { className: 'dw-history-fg dw-checker', style: { display: 'block' } },
-                  h('img', { src: `${API}/jobs/${encodeURIComponent(job.id)}/asset/foreground.png`, alt: '', loading: 'lazy' }),
-                ),
-              ),
-              h(
-                'span',
-                { className: 'dw-history-meta', style: { display: 'block' } },
-                h('span', { className: 'dw-history-name', style: { display: 'block' } }, job.originalName || `${job.width}×${job.height}`),
-                h('span', { className: 'dw-history-sub', style: { display: 'block' } }, `${job.width}×${job.height} · ${qualityLabel(t, job.quality)} · ${subjectLabel(t, job.subject || job.result?.subject || 'real', job.subjectInfo?.source === 'classifier')} · ${formatWhen(job.createdAt)}`),
-              ),
-            ),
+          { className: 'dw-recent-head' },
+          h(
+            'div',
+            { className: 'dw-recent-title' },
+            h('span', null, t('recentTitle')),
+            total > 0 ? h('span', { className: 'dw-recent-count' }, t('recentCount', { n: total })) : null,
           ),
+          total > 1
+            ? h(
+                'div',
+                { className: 'dw-seg', role: 'group', 'aria-label': t('recentSortAria') },
+                ...sortOptions.map((option) =>
+                  h(
+                    'button',
+                    {
+                      key: option.id,
+                      type: 'button',
+                      className: 'dw-seg-btn',
+                      'aria-pressed': sort === option.id ? 'true' : 'false',
+                      disabled: busy,
+                      onClick: () => history?.onSortChange && history.onSortChange(option.id),
+                    },
+                    option.label,
+                  ),
+                ),
+              )
+            : null,
         ),
+        error
+          ? h(
+              'div',
+              { className: 'dw-notice dw-notice-error dw-recent-error', role: 'alert' },
+              h('span', { style: { flex: 1 } }, error),
+              h('button', { type: 'button', className: 'dw-link-btn', onClick: () => history?.onReload && history.onReload() }, t('recentRetry')),
+            )
+          : null,
+        !jobs.length
+          ? error
+            ? null
+            : h('p', { className: 'dw-recent-note' }, loading ? t('recentLoading') : t('recentEmpty'))
+          : h(
+              'div',
+              { className: 'dw-history' + (loading ? ' dw-recent-loading' : '') },
+              ...jobs.map((job) => {
+                const name = job.originalName || `${job.width}×${job.height}`;
+                if (pendingId === job.id) {
+                  const deleting = deletingId === job.id;
+                  return h(
+                    'article',
+                    { key: job.id, className: 'dw-history-card dw-history-confirming', 'aria-busy': deleting ? 'true' : 'false' },
+                    h(
+                      'div',
+                      { className: 'dw-history-confirm', role: 'group', 'aria-label': t('recentDeleteConfirm') },
+                      h('span', { className: 'dw-history-confirm-title', title: name }, t('recentDeleteConfirmName', { name })),
+                      h('span', { className: 'dw-history-confirm-text' }, t('recentDeleteDisk')),
+                      history?.deleteError
+                        ? h('span', { className: 'dw-history-confirm-error', role: 'alert' }, history.deleteError)
+                        : null,
+                      h(
+                        'span',
+                        { className: 'dw-history-confirm-actions' },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dw-history-confirm-btn dw-history-confirm-del',
+                            onClick: () => history?.onConfirmDelete && history.onConfirmDelete(job),
+                            disabled: deleting,
+                          },
+                          deleting ? t('recentDeleting') : t('recentDeleteYes'),
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dw-history-confirm-btn',
+                            onClick: () => history?.onCancelDelete && history.onCancelDelete(),
+                            disabled: deleting,
+                            autoFocus: true,
+                          },
+                          t('recentDeleteNo'),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                return h(
+                  'article',
+                  { key: job.id, className: 'dw-history-card' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dw-history-open',
+                      onClick: () => onOpen(job),
+                      title: t('recentOpenAria', { name }),
+                      'aria-label': t('recentOpenAria', { name }),
+                      disabled: busy,
+                    },
+                    h(
+                      'span',
+                      { className: 'dw-history-thumb', style: { display: 'block' } },
+                      h('img', { src: `${API}/jobs/${encodeURIComponent(job.id)}/asset/background.png`, alt: '', loading: 'lazy' }),
+                      h(
+                        'span',
+                        { className: 'dw-history-fg dw-checker', style: { display: 'block' } },
+                        h('img', { src: `${API}/jobs/${encodeURIComponent(job.id)}/asset/foreground.png`, alt: '', loading: 'lazy' }),
+                      ),
+                    ),
+                    h(
+                      'span',
+                      { className: 'dw-history-meta', style: { display: 'block' } },
+                      h('span', { className: 'dw-history-name', style: { display: 'block' } }, name),
+                      h('span', { className: 'dw-history-sub', style: { display: 'block' } }, `${job.width}×${job.height} · ${qualityLabel(t, job.quality)} · ${subjectLabel(t, job.subject || job.result?.subject || 'real', job.subjectInfo?.source === 'classifier')} · ${formatWhen(job.createdAt)}`),
+                    ),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dw-history-del',
+                      onClick: () => history?.onRequestDelete && history.onRequestDelete(job),
+                      title: t('recentDeleteAria', { name }),
+                      'aria-label': t('recentDeleteAria', { name }),
+                      'data-dw-delete': job.id,
+                      disabled: busy,
+                    },
+                    h(TrashIcon),
+                  ),
+                );
+              }),
+            ),
+        remaining > 0 && jobs.length
+          ? h(
+              'div',
+              { className: 'dw-recent-more' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dw-btn dw-btn-sm',
+                  onClick: () => history?.onLoadMore && history.onLoadMore(),
+                  disabled: loading || loadingMore || busy,
+                },
+                loadingMore ? t('recentMoreLoading') : t('recentMore', { n: remaining }),
+              ),
+            )
+          : null,
       );
     }
 
-    function ResultView({ t, job, onNew, jobs, onOpenHistory }) {
+    function ResultView({ t, job, onNew, history, onOpenHistory }) {
       const r = job.result || {};
       const id = job.id;
       const warnings = Array.isArray(r.warnings) ? r.warnings : [];
@@ -805,7 +1026,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         h('p', { className: 'dw-intro', style: { marginTop: '12px' } }, t('doneNote')),
-        h(RecentJobs, { t, jobs, onOpen: onOpenHistory, excludeId: id }),
+        h(RecentJobs, { t, history, onOpen: onOpenHistory }),
         h(
           'div',
           { className: 'dw-footer' },
@@ -837,6 +1058,18 @@ window.__ModuleLoader__.load({
       const [health, setHealth] = useState(null);
       const [healthDone, setHealthDone] = useState(false);
       const [jobs, setJobs] = useState([]);
+      const [historySort, setHistorySort] = useState(readHistorySort);
+      const [historyTotal, setHistoryTotal] = useState(0);
+      const [historyWindow, setHistoryWindow] = useState(0);
+      const [historyPageSize, setHistoryPageSize] = useState(12);
+      const [historyLoading, setHistoryLoading] = useState(true);
+      const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+      const [historyError, setHistoryError] = useState('');
+      const [deleteTargetId, setDeleteTargetId] = useState(null);
+      const [deletingId, setDeletingId] = useState('');
+      const [deleteError, setDeleteError] = useState('');
+      const [historyTick, setHistoryTick] = useState(0);
+      const historySeqRef = useRef(0);
       const [selectedFile, setSelectedFile] = useState(null);
       const [previewUrl, setPreviewUrl] = useState('');
       const [quality, setQuality] = useState('high');
@@ -852,6 +1085,8 @@ window.__ModuleLoader__.load({
       const inputRef = useRef(null);
       const previewRef = useRef('');
       const mountedRef = useRef(true);
+      const studioRef = useRef(null);
+      const focusReturnRef = useRef('');
 
       // 健康检查（可手动重新检查）
       useEffect(() => {
@@ -874,18 +1109,16 @@ window.__ModuleLoader__.load({
         };
       }, [healthTick]);
 
-      // 初始化：历史记录、恢复当前任务
+      // 初始化：恢复当前任务（历史列表由下面单独的 effect 读取，支持排序与分页）
       useEffect(() => {
         mountedRef.current = true;
         let stop = false;
         (async () => {
           try {
-            const res = await fetch(`${API}/jobs`, { cache: 'no-store' });
+            const res = await fetch(`${API}/jobs?limit=1`, { cache: 'no-store' });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             if (stop || !mountedRef.current) return;
-            const list = Array.isArray(data.jobs) ? data.jobs : [];
-            setJobs(list);
             if (ui.activeJobId) {
               try {
                 const one = await fetch(`${API}/jobs/${encodeURIComponent(ui.activeJobId)}`, { cache: 'no-store' });
@@ -908,6 +1141,66 @@ window.__ModuleLoader__.load({
           mountedRef.current = false;
         };
       }, []);
+
+      // 历史记录：sort=newest（最新在前）/ oldest（最早在前）；historyWindow > 0 时按该条数加载（「加载更多」）。
+      // 删除成功或新任务完成后递增 historyTick 重新读取，保持当前排序与已加载条数。
+      useEffect(() => {
+        let stop = false;
+        const seq = ++historySeqRef.current;
+        setHistoryLoading(true);
+        setHistoryError('');
+        setDeleteError('');
+        (async () => {
+          try {
+            const query = new URLSearchParams({ sort: historySort });
+            if (historyWindow > 0) query.set('limit', String(historyWindow));
+            const res = await fetch(`${API}/jobs?${query.toString()}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (stop || seq !== historySeqRef.current) return;
+            const list = Array.isArray(data.jobs) ? data.jobs : [];
+            setJobs(list);
+            setHistoryTotal(Number.isFinite(Number(data.total)) ? Number(data.total) : list.length);
+            const limitNumber = Number(data.limit);
+            if (historyWindow === 0 && Number.isFinite(limitNumber) && limitNumber > 0) {
+              setHistoryPageSize(limitNumber);
+            }
+            setDeleteTargetId((previous) => (previous && list.some((item) => item.id === previous) ? previous : null));
+          } catch {
+            if (!stop && seq === historySeqRef.current) setHistoryError(t('recentLoadFailed'));
+          } finally {
+            if (!stop && seq === historySeqRef.current) {
+              setHistoryLoading(false);
+              setHistoryLoadingMore(false);
+            }
+          }
+        })();
+        return () => {
+          stop = true;
+        };
+      }, [historySort, historyWindow, historyTick]);
+
+      // 取消 / 完成删除后把焦点送回触发删除的卡片按钮；卡片已删除时回到弹窗标题（始终存在，避免列表重载期间焦点丢失）。
+      useEffect(() => {
+        if (deleteTargetId) {
+          focusReturnRef.current = deleteTargetId;
+          return undefined;
+        }
+        const lastId = focusReturnRef.current;
+        if (!lastId) return undefined;
+        focusReturnRef.current = '';
+        const timer = setTimeout(() => {
+          const root = studioRef.current;
+          if (!root) return;
+          const buttons = Array.from(root.querySelectorAll('[data-dw-delete]'));
+          const trigger = buttons.find((el) => el.getAttribute('data-dw-delete') === lastId);
+          const target = trigger || root.querySelector('.dw-title');
+          try {
+            target?.focus?.();
+          } catch {}
+        }, 0);
+        return () => clearTimeout(timer);
+      }, [deleteTargetId]);
 
       // 上传过程中禁止关闭弹窗，避免“刚上传就关窗，重开后还不知道任务号”。
       useEffect(() => {
@@ -960,8 +1253,8 @@ window.__ModuleLoader__.load({
             if (data && data.job) {
               setActive(data.job);
               if (data.job.status === 'done' && data.job.result) {
-                const r = data.job.result;
-                setJobs((previous) => [r, ...previous.filter((item) => item.id !== r.id)].slice(0, 12));
+                // 新任务完成后重新读取历史列表：保持当前排序与已加载条数，并更新总数。
+                setHistoryTick((value) => value + 1);
               }
             }
           } catch {
@@ -1110,6 +1403,7 @@ window.__ModuleLoader__.load({
       };
 
       const openHistory = (job) => {
+        if (deletingId) return;
         const view = {
           id: job.id,
           status: 'done',
@@ -1133,6 +1427,95 @@ window.__ModuleLoader__.load({
         setActive(view);
         setCancelling(false);
         setRequestError('');
+      };
+
+      const changeHistorySort = (nextSort) => {
+        if (deletingId) return;
+        if (nextSort !== 'newest' && nextSort !== 'oldest') return;
+        if (nextSort === historySort) return;
+        try {
+          window.localStorage.setItem(HISTORY_SORT_KEY, nextSort);
+        } catch {}
+        setDeleteTargetId(null);
+        setDeleteError('');
+        setHistoryWindow(0);
+        setHistorySort(nextSort);
+      };
+
+      const loadMoreHistory = () => {
+        if (historyLoading || historyLoadingMore || deletingId) return;
+        const current = historyWindow > 0 ? historyWindow : historyPageSize;
+        const cap = Math.min(historyTotal > 0 ? historyTotal : current + historyPageSize, HISTORY_MAX_ROWS);
+        const next = Math.min(cap, current + historyPageSize);
+        if (next <= current) return;
+        setHistoryLoadingMore(true);
+        setHistoryWindow(next);
+      };
+
+      const requestDeleteJob = (job) => {
+        if (!job || !job.id || deletingId) return;
+        setDeleteError('');
+        setDeleteTargetId(job.id);
+      };
+
+      const cancelDeleteJob = () => {
+        setDeleteTargetId(null);
+        setDeleteError('');
+      };
+
+      const confirmDeleteJob = async (job) => {
+        if (!job || !job.id || deletingId) return;
+        setDeletingId(job.id);
+        setDeleteError('');
+        try {
+          const res = await fetch(`${API}/jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' });
+          if (res.ok) {
+            setDeleteTargetId(null);
+            setJobs((previous) => previous.filter((item) => item.id !== job.id));
+            setHistoryTotal((value) => Math.max(0, value - 1));
+            if (ui.activeJobId === job.id) {
+              // 删除的是当前正在查看的结果：回到干净的选图页面。
+              resetToNew();
+            }
+            setHistoryTick((value) => value + 1);
+            return;
+          }
+          if (res.status === 404) {
+            // 已经被删除 / 目录不在了：清掉确认框并刷新列表。
+            setDeleteTargetId(null);
+            setHistoryTick((value) => value + 1);
+            return;
+          }
+          if (res.status === 409) {
+            const data = await res.json().catch(() => null);
+            setDeleteError(data?.code === 'delete-busy' ? t('recentDeletePending') : t('recentDeleteActive'));
+            return;
+          }
+          const data = await res.json().catch(() => null);
+          setDeleteError(data?.error || t('recentDeleteFailed'));
+        } catch {
+          setDeleteError(t('recentDeleteFailed'));
+        } finally {
+          setDeletingId('');
+        }
+      };
+
+      const recentHistory = {
+        jobs,
+        total: historyTotal,
+        sort: historySort,
+        loading: historyLoading,
+        loadingMore: historyLoadingMore,
+        error: historyError,
+        deleteTargetId,
+        deletingId,
+        deleteError,
+        onSortChange: changeHistorySort,
+        onRequestDelete: requestDeleteJob,
+        onCancelDelete: cancelDeleteJob,
+        onConfirmDelete: confirmDeleteJob,
+        onLoadMore: loadMoreHistory,
+        onReload: () => setHistoryTick((value) => value + 1),
       };
 
       const showEnvBad = healthDone && health && health.ok === false;
@@ -1166,7 +1549,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'dw-header-main' },
-          h('h2', { className: 'dw-title' }, t('title')),
+          h('h2', { className: 'dw-title', tabIndex: -1 }, t('title')),
           h('p', { className: 'dw-subtitle' }, t('subtitle')),
         ),
         onClose
@@ -1212,7 +1595,7 @@ window.__ModuleLoader__.load({
 
       if (active) {
         if (active.status === 'done' && active.result) {
-          content = h(ResultView, { t, job: active, onNew: resetToNew, jobs, onOpenHistory: openHistory });
+          content = h(ResultView, { t, job: active, onNew: resetToNew, history: recentHistory, onOpenHistory: openHistory });
         } else if (active.status === 'cancelled') {
           content = h(
             'div',
@@ -1416,13 +1799,13 @@ window.__ModuleLoader__.load({
           h(QualityPicker, { t, quality, onChange: setQuality }),
           h(SubjectPicker, { t, subject, onChange: setSubject }),
           h(PromptField, { t, prompt, onChange: setPrompt }),
-          h(RecentJobs, { t, jobs, onOpen: openHistory, excludeId: active && active.id }),
+          h(RecentJobs, { t, history: recentHistory, onOpen: openHistory }),
         );
       }
 
       return h(
         'div',
-        { className: 'dw-studio ' + (mode === 'overlay' ? 'dw-mode-overlay' : 'dw-mode-settings') },
+        { className: 'dw-studio ' + (mode === 'overlay' ? 'dw-mode-overlay' : 'dw-mode-settings'), ref: studioRef },
         header,
         h('div', { className: 'dw-body' }, content, footer),
       );
