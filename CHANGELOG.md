@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.0 — 2026-12-21
+
+### Fixed
+
+- **背景发糊 / 只有 1MP 细节**：生成分辨率从约 0.8–1.05MP 提升到高清档约 **3MP**（2048×1472 / 1408×2112）、快速档约 **2.5MP**；Real-ESRGAN ×2 在 CUDA 上运行，两档都把生成背景提升约 4 倍像素后再缩回原图。2400×3595 的真人图得到约 11.9MP、4096×2932 的动漫图得到约 12.1MP 的原生级细节。
+- **人形阴影 / 3MP 幻觉人像**：不再把原图直接当 SDXL 初始图像（`strength=0.99` 会残留约 6.8% 原图 latent）。改用由可见背景行插值得到的干净低频引导图，初始信号中不含人物轮廓。
+- **动漫天空灰黑竖条、白色漩涡，真人海浪中尺度被抹平**：删除 LaMa 全遮罩低频替换与频率分离混合；SDXL 主导整块重建，保留完整频段。
+- **人形明暗轮廓 / 接缝**：在遮罩边界比较原图可见区与生成图的低频差，以 Laplace 调和插值把色差平滑外推到洞内（只校色调、不换结构）；合成权重改为距离场 `smoothstep`，边界严格为 0，修复 2.0 在边界从 0 跳到约 0.59 的问题。
+- **大遮挡无背景描述时只跑 LaMa**：移除保守跳过逻辑；2.1 一律运行高分辨率 SDXL，只给出检查提示。
+- **VAE tiling / slicing 实际未生效**：diffusers 0.41 的接口在 `pipe.vae` 上；修复后可稳定生成 3MP，且不需关闭 tiling（关闭会慢约 20%）。
+
+### Changed
+
+- **SDXL UNet int8 量化**：默认用 optimum-quanto 对所有 Linear + Conv2d 权重做 per-channel int8 weight-only 量化。UNet 从 4.9GB → 2.45GB；固定种子 2.5MP 输出与 fp16 平均像素差 0.75/255、PSNR 47.9dB；生成耗时约 +3%，显存峰值约 5.9GB → 3.5GB。`-NoQuantize` 可保留 fp16。
+- **运行时瘦身**：ONNX Runtime 改用 PyTorch 自带的 CUDA / cuDNN 库，不再安装约 2.4GB 的重复 `nvidia-*` 包；移除未使用的 OpenCV、torch 的 `.lib` / 头文件 / `__pycache__`。完整生成式运行时由约 16.4GB 降到约 10.5GB（实测 10.52GB），插件代码仍小于 1MB。
+- **两档都启用 Real-ESRGAN ×2**：快速档也使用 2.5MP 生成 + ESRGAN，不再用 Lanczos 放大；高档与快速档的区别主要是 28 步 / 16 步与抠图模型。
+- **提示词与界面文案**：更新为 2.1 的尺寸、耗时与能力说明；`/api` 根返回 `version: "2.1.0"`，health 增加 `sdxlUnetInt8` / `sdxlUnetFp16`。
+- 启动 Python 时设置 `PYTHONDONTWRITEBYTECODE=1`，避免清理后的 `__pycache__` 重新长回来。
+
+### Compatibility
+
+- 保留旧 2.0 fp16 UNet 加载路径；未运行新 setup 的旧安装仍可工作。
+- `engine=classic` 与自动回退仍使用 LaMa 兼容模式；LaMa 不再是生成式主路径必需依赖（但安装脚本仍保留约 100MB 的 LaMa 作为回退）。
+- 人物层 RGB 零改动、遮罩外背景零改动的校验保持不变；旧输出仍可读取。
+
 ## 2.0.0 — 2026-12-19
 
 ### Added

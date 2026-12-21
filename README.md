@@ -1,4 +1,4 @@
-# 景深壁纸 2.0 · DSH 插件
+# 景深壁纸 2.1 · DSH 插件
 
 把一张含人物的 **真人照片或二次元插画** 拆成用于 **小米手机景深壁纸** 的两张同尺寸图片：
 
@@ -7,19 +7,20 @@
 
 所有推理都在本机离线完成，图片不会上传到网络。适用于 **DeepSeek Harness (DSH) 0.3.0-rc.4+**，Windows 10/11。
 
-![景深壁纸 2.0：原图、1.0 平滑补全、人物层、2.0 场景层](docs/preview.png)
+![景深壁纸 2.1：原图、2.0 场景层、2.1 场景层、2.1 人物层](docs/preview.png)
 
-> 上图：同一张真人海景样图，对比 1.0 兼容模式（LaMa，较平滑）与 2.0 生成式重建（LaMa 结构 + SDXL 纹理 + Real-ESRGAN）。样图：Pexels / Leeloo The First。
+> 上图：同一张真人海景样图。2.0 只用约 1MP 生成再放大，海水偏糊；2.1 以约 3MP 重建并用 Real-ESRGAN ×2 提升细节，画面明显更清晰。样图：Pexels / Leeloo The First（Pexels License）。
 
-## 2.0 能做什么
+## 2.1 能做什么
 
-- **背景不再只是平滑补全**：先用 LaMa 推断与周围色调一致的结构和明暗（海平线、天空 / 海面 / 沙滩的色带等），再由 SDXL Inpainting 依据可见背景生成清晰的海浪、云层、山林、街道等细节，做频率融合后再合成。
-- **高清档细节增强**：Real-ESRGAN ×2 把融合后的生成背景提升约 2 倍细节，再缩放到原图分辨率。仅作用于生成背景，人物层和遮罩外背景不受影响。
-- **支持二次元**：自动识别真人 / 二次元；二次元快速档用 ISNet Anime 分割，高清档用 BiRefNet HR 2048 保住细发丝并再用 ISNet 过滤花丛等误识别块；背景提示词自动切换为动漫风格。可手动指定类型覆盖自动判断。
+- **真正的原生级清晰度**：高清档约 **3MP**（真人 1408×2112、二次元 2048×1472）直接重建，再经 Real-ESRGAN ×2 得到约 **12MP** 细节，缩回原图分辨率；快速档约 **2.5MP** + Real-ESRGAN ×2。12MP 以内的原图不再需要把 1MP 结果硬拉大。
+- **不再有人形阴影**：2.0 把原图直接当 SDXL 初始图像，`strength=0.99` 会残留约 6.8% 原图 latent，导致动漫天空出现人形暗影、3MP 真人图甚至补出另一个人。2.1 改用由可见背景行插值得到的**干净低频引导图**，引导中不含人物，只作为弱初始信号。
+- **没有 LaMa 灰黑竖条 / 海浪糊块**：不再用 LaMa 替换整个遮罩的低频（那等于让 SDXL 只剩高频）；SDXL 主导整块重建，保留完整频段。
+- **色调自然、接缝柔和**：在遮罩边界比较“原图可见区低频”与“生成图低频”的色差，用 **Laplace 调和插值**把色差平滑外推到整块洞内（只校色调、不换结构）；再用距离场 `smoothstep` 做宽羽化，边界权重严格为 0，避免 2.0 的边界跳变与“人形明暗轮廓”。
+- **支持二次元**：自动识别真人 / 二次元；二次元快速档用 ISNet Anime，高清档用 BiRefNet HR 2048 保住发丝并再用 ISNet 过滤花丛等误识别块；提示词自动切换为动漫风格。可手动指定类型覆盖判断。
 - **可选背景描述**：填写“海边、蓝天、白色浪花”“白云、海平线、平静的海面”等中文场景词（内置常见词映射），或直接写英文提示词。留空则依据周围画面自动延展。
-- **大遮挡安全策略**：人物及边缘遮罩 > 48% 且没有背景描述时，跳过 SDXL、只用 LaMa 做保守结构补全并提示；填写具体背景描述后会启用 2.0 细节重建。
-- **宽羽化合成**：在遮罩内侧做约外扩半径 1/4 的羽化，消除生成区域与真实背景之间细微的轮廓接缝；遮罩外逐像素保持原图。
-- **兼容回退**：无 CUDA / PyTorch / SDXL 时自动回到 1.0 的 LaMa 兼容模式（较平滑），界面会显示“生成式场景重建模型未就绪”。
+- **体积大幅减小**：SDXL UNet 默认做 int8 weight-only 量化（4.9GB → 2.45GB，画质几乎无损）；ONNX Runtime 复用 PyTorch 自带的 CUDA 库，删除重复的 nvidia-* 包；移除未使用的 OpenCV 与 torch 构建文件。完整运行时从 **16.4GB → 10.5GB**，插件代码本身不足 1MB。
+- **兼容回退**：无 CUDA / PyTorch / SDXL 时自动回到 1.0 的 LaMa 兼容模式（较平滑）；仍支持 `engine=classic` 强制兼容模式。
 
 ## 安装
 
@@ -30,8 +31,8 @@
 | 系统 | Windows 10 / 11 |
 | DSH | Desktop 0.3.0-rc.4 或更高 |
 | Python | 3.10（`py -3.10` 可在 PATH 中调用，或通过 `-Python` 指定 `python.exe`） |
-| 显卡 | NVIDIA GPU，建议 8 GB 显存（RTX 5060 Laptop 8 GB 实测可跑 SDXL + LaMa）；也可 `-CpuOnly` 兼容模式 |
-| 磁盘 | 约 17 GB（venv 约 8.7 GB + 模型约 7.65 GB + 仓库） |
+| 显卡 | NVIDIA GPU，建议 8 GB 显存（RTX 5060 Laptop 8 GB 实测 3MP int8 SDXL 峰值约 3.6 GB）；也可 `-CpuOnly` 兼容模式 |
+| 磁盘 | **约 10.5 GB** 完整生成式运行时（2.0 为 16.4 GB）；其中 venv 约 5.4 GB、模型约 5.4 GB |
 | 网络 | 首次安装下载运行时与模型需要联网；之后推理完全离线 |
 
 ### 步骤
@@ -49,8 +50,10 @@
    powershell -ExecutionPolicy Bypass -File .\scripts\setup_runtime.ps1
    ```
 
-   - 脚本会创建 `runtime\venv`，安装 PyTorch 2.7.1+cu128、diffusers、ONNX Runtime 等；从 ModelScope / hf-mirror 下载 SDXL Inpainting 0.1（约 6.5 GB）和抠图 / 增强模型（约 1.2 GB）。
-   - 没有 NVIDIA 显卡可加 `-CpuOnly`：不安装 PyTorch / SDXL（约 1.2 GB 模型），插件自动使用 LaMa 兼容模式。
+   - 脚本会创建 `runtime\venv`，安装 PyTorch 2.7.1+cu128、diffusers、optimum-quanto、ONNX Runtime 等；从 ModelScope / hf-mirror 下载 SDXL Inpainting 0.1（约 6.6 GB）和抠图 / 增强模型（约 1.2 GB）。
+   - 下载完 SDXL 后，默认自动把 UNet 量化为 int8（约 4.9 GB → 2.45 GB）并删除 fp16 副本；加 `-NoQuantize` 可保留完整 fp16。旧 2.0 安装运行新版脚本也会自动完成迁移。
+   - 2.1 不再安装约 2.4 GB 的重复 `nvidia-*` 包，也不再安装未使用的 OpenCV；升级时会自动卸载旧副本并清理 torch 的 `.lib` / 头文件 / `__pycache__`。
+   - 没有 NVIDIA 显卡可加 `-CpuOnly`：不安装 PyTorch / SDXL，插件自动使用 LaMa 兼容模式。
    - Python 不在 PATH 时可加 `-Python "C:\path\to\python.exe"`。
    - 国内网络下载慢时，脚本使用并行 Range 下载器并自动重试；中断后重新运行会跳过已完成文件。
 
@@ -67,7 +70,7 @@
    - 界面：拖入 / 选择图片 → 选“高清重建”或“快速重建” → 选人物类型（自动 / 真人照片 / 二次元）→ 可选填写背景描述 → 开始生成 → 下载人物层 PNG、场景层 PNG 或两层 ZIP。
    - 也可以让助手调用 `depth_wallpaper` 工具，见下。
 
-> 本仓库**不包含** `runtime/`（约 16 GB 运行时、模型）和任何示例输出；首次使用必须完成第 2 步。模型权重不随代码再分发，而是由安装脚本从原项目 / 公开镜像下载。
+> 本仓库**不包含** `runtime/`（2.1 约 10.5 GB 运行时与模型）和任何示例输出；首次使用必须完成第 2 步。模型权重不随代码再分发，而是由安装脚本从原项目 / 公开镜像下载；int8 权重由本机脚本从原 fp16 权重量化为本地派生副本。
 
 ### 默认输出位置
 
@@ -94,7 +97,7 @@
 | `background.png` | 场景层，RGB，人物区域已重建，遮罩外与原图逐像素一致 |
 | `layers.zip` | 两张 PNG + `使用说明.txt` |
 | `alpha.png` | 灰度蒙版（诊断用） |
-| `meta.json` | 尺寸、档位、人物类型、模型、耗时、提示词、覆盖率、校验结果 |
+| `meta.json` | 尺寸、档位、人物类型、模型、精度、生成分辨率、耗时、提示词、覆盖率、校验结果 |
 | `pipeline.log` | 本次推理日志（诊断用） |
 
 ## 使用
@@ -102,7 +105,7 @@
 ### 界面
 
 1. 点击输入框下方 **景深壁纸**，或 **设置 → 景深壁纸**。
-2. 选 **重建档位**：高清重建（约 4–8 分钟）/ 快速重建（约 2–4 分钟）。
+2. 选 **重建档位**：高清重建（约 5–8 分钟）/ 快速重建（约 2.5–4 分钟）。
 3. 选 **人物类型**：自动识别（默认）/ 真人照片 / 二次元。
 4. 可选 **背景描述**：只写背景，不要写人物。例如：
    - 中文：`海边、蓝天、白色浪花`、`森林、树影、落叶`、`城市街道、建筑、路灯`、`教室、窗户、樱花`
@@ -128,28 +131,28 @@ depth_wallpaper(image="D:\\图片\\动漫.png", quality="fast", subject="anime",
 depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach, turquoise ocean waves")
 ```
 
-工具与界面共用同一条 Python 流水线和同一套 Host 任务管理；返回人物层、场景层、ZIP 的绝对路径。
+工具与界面共用同一条 Python 流水线和同一套 Host 任务管理；返回人物层、场景层、ZIP 的绝对路径；`meta.json` 与返回值会附带 `inpaintPrecision`、`inpaintSize`、`guide`、`harmonize`、`sdxlPeakVramMb`、`featherPx` 等 2.1 诊断字段。
 
 ### 两个档位
 
 | 档位 | 人物抠图 | 背景重建 | 本机实测耗时 |
 | --- | --- | --- | --- |
-| **高清重建（推荐）** | 真人：BiRefNet HR Matting 2048；二次元：BiRefNet HR 2048 + ISNet 主体过滤 | LaMa 结构（最高 1365）→ SDXL Inpainting 28 步 / 约 105 万像素 → 频率融合 → Real-ESRGAN ×2 | 真人 2400×3595：**4 分 13 秒**；二次元 4096×2932：**4 分 05 秒** |
-| **快速重建** | 真人：BiRefNet Portrait 1024；二次元：ISNet Anime 1024 | LaMa 结构（最高 1024）→ SDXL Inpainting 16 步 / 约 80 万像素 → 频率融合 → Lanczos + 轻锐化 | 真人 2400×3595：约 **2 分 09 秒**（HTTP 端到端实测）；二次元 4096×2932：**1 分 37 秒** |
+| **高清重建（推荐）** | 真人：BiRefNet HR Matting 2048；二次元：BiRefNet HR 2048 + ISNet 主体过滤 | 干净行插值引导 → SDXL Inpainting 28 步 / 约 3MP（1408×2112 或 2048×1472）→ Real-ESRGAN ×2（约 12MP）→ 缩回原图 → 调和色调协调 | 真人 2400×3595：**4 分 44 秒**；二次元 4096×2932：**4 分 58 秒** |
+| **快速重建** | 真人：BiRefNet Portrait 1024；二次元：ISNet Anime 1024 | 干净行插值引导 → SDXL Inpainting 16 步 / 约 2.5MP → Real-ESRGAN ×2 → 缩回原图 → 调和色调协调 | 真人 2400×3595：**2 分 41 秒**（HTTP 端到端实测；流水线 2 分 38 秒）；二次元 4096×2932：同一条 2.5MP 路径 |
 
-- 8 GB 显存可运行；SDXL 使用 CPU offload。人物蒙版 CPU 推理（本机实测比 CUDA EP 更快，2048 HR 在 8 GB 上会 OOM）。
-- 耗时随 CPU / GPU 负载波动。大遮挡 + 无背景描述时只跑 LaMa，通常 1–3 分钟。
+- 8 GB 显存可运行：SDXL 使用 CPU offload + VAE tiling/slicing；int8 UNet 下 3MP 生成峰值约 3.6 GB。人物蒙版仍用 CPU 推理（本机实测比 CUDA EP 更快，2048 HR 在 8 GB 上会 OOM）。
+- 耗时随 CPU / GPU 负载波动；高清档里人物抠图约 1.6–1.8 分钟、SDXL 生成约 1.8 分钟、ESRGAN 约 1 分钟。
 - 详细测试数据和复现说明见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
 ## 背景是怎么重建的
 
-1. **人物软蒙版**：BiRefNet / ISNet 输出软 alpha；保留发丝与半透明边缘。二次元高清档用 ISNet 的主体支持域过滤 BiRefNet 在插画中误认的孤立背景块（如花丛）。
-2. **遮罩**：人物轮廓向外扩约 2.5%（高清）/ 3.5%（快速）并做圆盘膨胀；使用距离变换实现 O(N) 半径膨胀。
-3. **结构 / 色调锚点（LaMa）**：在低分辨率级补出与周围光照、色温、地平线一致的平滑背景。
-4. **清晰纹理 / 场景（SDXL Inpainting 0.1）**：遮罩内依据周围可见场景生成细节；真人用写实提示词与人物负面提示，二次元用动漫背景提示词与角色 / 写实负面提示。用户 `prompt` 会加到正向提示词中。
-5. **频率分离融合**：`结果 = SDXL 细节 − 低频(SDXL) + 低频(LaMa)`（σ 为生成图短边 × 0.8%–0.9%）。低频 / 曝光来自 LaMa，清晰高频来自 SDXL，解决直接把 SDXL 结果贴回来时的“补全区暗一个色阶 / 人形色块”问题。
-6. **细节增强**：高清档 Real-ESRGAN ×2 后 Lanczos 到原图尺寸；快速档 Lanczos + 轻度 UnsharpMask。
-7. **合成**：只替换遮罩内像素并宽羽化；遮罩外 100% 原图。PNG 无损保存，保留原 ICC。
+1. **人物软蒙版**：BiRefNet / ISNet 输出软 alpha，保留发丝与半透明边缘。二次元高清档用 ISNet 的主体支持域过滤 BiRefNet 在插画中误认的孤立背景块（如花丛）。
+2. **遮罩**：人物轮廓向外扩约 2.5%（高清）/ 3.5%（快速）；使用距离变换实现 O(N) 圆盘膨胀。人物 + 边缘遮罩 > 94% 时报错。
+3. **干净低频引导（2.1 新增）**：把原图与遮罩缩到 768px，逐行在左右可见像素之间做颜色插值并做平滑，得到一张不含人物的低频背景引导图。它只用于 SDXL 的弱初始信号（`strength=0.99`），不再直接喂原图（避免人形 latent 残留），也不跑 LaMa（省约 1 分钟并避免 LaMa 涂抹）。
+4. **高分辨率 SDXL（2.1）**：`StableDiffusionXLInpaintPipeline` 从干净引导开始，在 3MP（高清）/ 2.5MP（快速）整块重建。UNet 是 int8 weight-only；VAE 开启 tiling/slicing（`pipe.vae.enable_tiling()` / `enable_slicing()`，修复了 2.0 调错对象导致实际未生效的问题）。提示词：真人写实、二次元动漫；用户 `prompt` 映射后加到正向提示词。
+5. **原生级细节**：两档都用 Real-ESRGAN ×2（优先 CUDA，失败回退 CPU）把生成图放大 4 倍像素；高清档 3MP → 约 12MP，再 Lanczos 缩到精确原图尺寸，并做极轻的 UnsharpMask（真人 8%，动漫 6%）。
+6. **调和色调协调（2.1）**：在 512px 小图上比较原图可见区与生成图的低频差，以边界色差为 Dirichlet 条件在遮罩内求解 Laplace 方程，得到平滑的 RGB 校正场；把它加回原分辨率生成图。只调整曝光 / 色温 / 渐变，不替换 SDXL 的结构与高频细节。
+7. **合成**：只替换遮罩内像素，用距离场 `smoothstep` 从边界 0 渐变到内部 1（宽度约外扩半径的 72%，上限 48px，至少留 8px 安全边距）；遮罩外 100% 原图。PNG 无损保存，保留原 ICC。
 
 ### 提示词建议
 
@@ -158,24 +161,41 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - 中文内置约 60 个常见场景词（海边、蓝天、白云、海平线、海浪、沙滩、森林、山、湖、城市、街道、教室、樱花、晚霞等）；更精细的纹理 / 光线 / 风格描述建议用英文。
 - 自动识别人物类型对厚涂、水彩、3D、写实系插画可能判断错误，请手动选「二次元」覆盖。
 
+## 体积与内存
+
+2.1 在不牺牲主流程功能与画质的前提下，把完整生成式运行时从 **16.37 GB** 降到约 **10.5 GB**（实测 10.52 GB，−35.7%）：
+
+| 项目 | 2.0 | 2.1 | 做法 |
+| --- | ---: | ---: | --- |
+| `venv` | 8.72 GB | **约 5.4 GB** | 删除与 `torch/lib` 重复的 7 个 `nvidia-*` 包（2.34 GB）；ONNX Runtime CUDA 改为加载 `torch/lib`；删除未使用的 OpenCV（0.12 GB）、torch 的 `.lib` / `include` / `__pycache__`（约 1.0 GB） |
+| 模型 | 7.65 GB | **约 5.4 GB** | SDXL UNet 由 fp16 4.9 GB 量化为 int8 2.45 GB，并删除 fp16 副本；其余模型不变 |
+| 合计 | 16.37 GB | **10.52 GB** | 少约 **5.85 GB**；插件代码 / 文档本身不到 1 MB |
+
+- **量化不是“砍功能”**：同一固定种子、同一 2.5MP 生成输入下，int8 与 fp16 输出平均通道差 0.75/255、PSNR **47.9 dB**，肉眼几乎无差别；生成耗时约 +3%，SDXL 显存峰值 5.9 GB → 3.5 GB（3MP int8 实测 3.6 GB）。`scripts/quantize_sdxl.py` 可随时重新量化，`-NoQuantize` 保留 fp16。
+- 磁盘收益主要来自“去重复 + 量化”，不是删模型：SDXL 文本编码器、VAE、BiRefNet、ISNet、LaMa 回退、Real-ESRGAN 与分类器都保留，快速 / 高清 / 二次元 / 兼容模式都可用。
+- 运行时内部大小：`runtime/venv` 约 5.38 GB，`runtime/models` 约 5.39 GB（其中 SDXL int8 UNet 2.45 GB，其余约 2.94 GB）。升级脚本会自动完成清理；想手动重做可重新运行 `scripts/setup_runtime.ps1`。
+
 ## 质量保证
 
 - **保持原始分辨率**：两张 PNG 与原图同尺寸（EXIF 方向已校正）。
 - **人物 RGB 零改动**：人物层 RGB 直接来自原图（自动校验最大差 0），只加 alpha 通道。
 - **遮罩外背景逐像素不变**：场景层只在蒙版内部替换；每次任务自动校验遮罩外最大通道差为 0。
 - **真实软 alpha**：不做硬阈值切边；二次元高清档保留更细的发丝。
-- **大遮挡安全**：遮罩覆盖率 > 48% 且无背景描述 → LaMa 保守补全并提示；> 72% 给检查提示；> 94% 直接报错。
-- **自动回退**：生成式引擎不可用时回退 LaMa 兼容模式；SDXL 意外失败时保留 LaMa 已补好的结构，不丢任务。
+- **大遮挡**：2.1 不再跳过 SDXL；> 48% 且无背景描述会提示检查结果，> 72% 给更明显提示，> 94% 直接报错。
+- **自动回退**：生成式引擎不可用时回退 LaMa 兼容模式；SDXL 意外失败时自动跑 LaMa 回退；`engine=classic` 可强制兼容模式。
+- **可复现**：固定 seed `20261219`；`meta.json` 记录 int8 / fp16 精度、生成尺寸、色差协调与羽化参数。
 
 ### 已知限制（请先读）
 
-- **背景是 AI 推断，不是真实找回**。2.0 能依据可见的同类场景生成清晰、色调一致的纹理，但不能还原照片里本来不存在的真实内容；人物占画面越大 / 背景越独特，越需要背景描述并人工检查。
-- **大遮挡下 2.0 的稳定性有限**：人物遮罩 > 48% 且没有背景描述时默认只做 LaMa 保守补全（较平滑）；填写描述后可启用 SDXL，但复杂背景下仍有概率生成不满意的结构。同一张二次元大遮挡测试图：快速档 +“蓝天、白云、海平线” 得到干净天空；高清档出现过较淡的雾状痕迹——大遮挡建议优先快速档并检查结果。
+- **背景是 AI 推断，不是真实找回**。2.1 能依据可见的同类场景生成清晰、色调一致的纹理，但不能还原照片里本来不存在的真实内容；人物占画面越大 / 背景越独特，越需要背景描述并人工检查。
+- **2.1 解决的是清晰度与主要伪影，不保证每个场景都“像原图”**：SDXL 仍可能生成与可见背景风格略有差异的云层、浪型或建筑细节；二次元通用底座不等于原画师的笔触，提示词越具体越可控。
+- **极大遮挡仍更难**：> 48% 且无背景描述时，模型需要凭空决定大块内容；建议填写场景描述并检查结果。
+- **原生级分辨率覆盖到约 12MP**：3MP 生成 + ESRGAN ×2 得到约 12MP 细节；对 4096×2932 / 2400×3595 这类常见样图是 1:1 级细节。更大的图（最多 4500 万像素）会先得到约 10–12MP 细节再 Lanczos 放大，仍优于 2.0 的 1MP 放大，但不是逐像素原生生成。
 - **自动类型识别**：MobileNetV3 轻量分类器；厚涂、写实系插画、3D 渲染、黑白稿可能被误判为真人。可手动覆盖。
 - **细长道具容易漏抠**：角色手持的长刀、法杖、飘带等若不在 alpha 内，会留在背景层，并在重建时被连接成一条线。可先用图像工具把道具纳入蒙版，或在背景描述里避开该区域。
 - 自动抠图针对“显著人物”；多人合影通常保留所有被识别到的人物；宠物、玩偶、雕像也可能被当主体；人物被严重遮挡、与背景颜色几乎一致或处于超广角边缘时蒙版可能不完整。
 - 本插件不是小米官方工具，不直接写入系统壁纸。把两张 PNG 用于手机「景深壁纸 / 双层壁纸」时，请保持同尺寸、不要单独缩放或裁剪；不同 MIUI / HyperOS 版本入口名称与支持情况不同。
-- 输入上限 4500 万像素、单文件 60 MB（可配置）。
+- 输入上限 4500 万像素、单文件 60 MB（可配置）。依赖 NVIDIA CUDA 12.x 与 8 GB 级显存；CPU-only 只能走较平滑的 LaMa 兼容模式。
 
 ## 模型与许可
 
@@ -187,9 +207,10 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 | 真人快速抠图 | BiRefNet Portrait 1024 | [onnx-community/BiRefNet-portrait-ONNX](https://huggingface.co/onnx-community/BiRefNet-portrait-ONNX) | MIT |
 | 二次元抠图 | ISNet Anime 1024 | [skytnt/anime-seg](https://huggingface.co/skytnt/anime-seg) | Apache-2.0 |
 | 真人 / 二次元识别 | anime_real_cls MobileNetV3 | [deepghs/anime_real_cls](https://huggingface.co/deepghs/anime_real_cls) | openrail |
-| 背景结构与色调 | LaMa / big-lama dynamic ONNX | [advimman/lama](https://github.com/advimman/lama)（Apache-2.0）；ONNX 来源见文档 | Apache-2.0 |
-| 背景纹理重建 | SDXL Inpainting 0.1（diffusers fp16） | [diffusers/stable-diffusion-xl-1.0-inpainting-0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1) | CreativeML Open RAIL++-M |
-| 高清细节增强 | Real-ESRGAN ×2 FP16 ONNX | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)（BSD-3-Clause）；ONNX 转换来自 [FaceFusion models-3.0.0](https://huggingface.co/facefusion/models-3.0.0) | BSD-3-Clause（权重） |
+| 兼容回退 / 兼容模式 | LaMa / big-lama dynamic ONNX | [advimman/lama](https://github.com/advimman/lama)（Apache-2.0）；ONNX 来源见文档 | Apache-2.0 |
+| 背景重建 | SDXL Inpainting 0.1（diffusers fp16；2.1 在本机转为 int8） | [diffusers/stable-diffusion-xl-1.0-inpainting-0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1) | CreativeML Open RAIL++-M |
+| 细节增强 | Real-ESRGAN ×2 FP16 ONNX | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)（BSD-3-Clause）；ONNX 转换来自 [FaceFusion models-3.0.0](https://huggingface.co/facefusion/models-3.0.0) | BSD-3-Clause（权重） |
+| int8 量化 | optimum-quanto 0.2.7 | [huggingface/optimum-quanto](https://github.com/huggingface/optimum-quanto) | Apache-2.0 |
 
 - **SDXL 模型使用限制**：CreativeML Open RAIL++-M 允许研究 / 商业使用，但附有使用限制条款；再分发或部署时请阅读原许可。本插件只用于本地背景补全，不上传图片、不训练模型。
 - **Real-ESRGAN ONNX 的 FaceFusion 模型卡未声明单独 license**；如果你计划再分发包含该权重的包，请先确认来源。本仓库安装脚本只是从上游下载，不随代码分发权重。
@@ -204,11 +225,12 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 详细数据、硬件环境、校验命令和失败 / 限制记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
-- 实际 `depth_wallpaper` 工具调用通过：真人高清（2400×3595，4 分 13 秒）、二次元快速（4096×2932，1 分 37 秒，带背景描述）与二次元高清（4 分 05 秒）。
-- 独立校验通过：两张 PNG 同尺寸、RGBA/RGB 模式正确、alpha 含 0 与 255、人物层 RGB 与原图最大差 0、遮罩外像素与原图最大差 0、ZIP 完整性通过。
-- 真实 HTTP API 端到端测试通过：health → 上传带 `subject/prompt` 的 fast 任务 → 轮询完成（约 2 分 09 秒）→ 列表 → 3 个预览资源 → ZIP / 人物层附件下载 → 取消第二个任务并清理。
-- 手动在 Windows 上检查了预览图与 100% 裁剪；二次元大遮挡样例见“已知限制”。
-- **未自动截图验收 UI 布局 / 深浅主题 / 触屏手感**：本机执行环境无法访问 DSH 窗口截图；已通过槽位注册、Client 模块 smoke test、HTTP API E2E 与实际工具调用。欢迎提交界面截图或 issue。
+- 真人高清（2400×3595，自动识别）：**4 分 44 秒**；生成 1408×2112（2.97MP，int8）→ Real-ESRGAN ×2 到 2816×4224 → 缩回 2400×3595；SDXL 峰值显存 3611 MB；遮罩外 6,760,780 像素零改动，人物层 RGB 最大差 0。
+- 二次元高清（4096×2932，手动 anime，提示词“蓝天、白云、海平线、平静的海面”）：**4 分 58 秒**；生成 2048×1472（3.01MP，int8）→ Real-ESRGAN ×2 到 4096×2944 → 缩回 4096×2932；峰值显存 3625 MB；遮罩外 5,776,964 像素零改动，人物层 RGB 最大差 0。
+- int8 对照：同种子 2.5MP 动漫生成，int8 与 fp16 平均像素差 0.75/255、PSNR 47.9 dB；fp16 峰值显存约 5.9 GB → int8 约 3.5 GB。
+- 独立清晰度复算（遮罩核心区拉普拉斯方差）：真人 10.98 → **31.56**，动漫 2.28 → **12.76**（2.1 约为 2.0 的 2.9× / 5.6×）。
+- HTTP API 端到端：health（含 int8 就绪）→ fast 真人任务 → 轮询完成 → 列表 → 三个预览资源 → ZIP / 人物层下载 → 取消第二个任务；**通过**（结果与耗时见验证记录）。
+- 手动在 Windows 上检查了 2.1 的预览图、100% 边界裁剪和二次元天空裁剪；**UI 截图级验收仍未完成**（执行环境无法访问 DSH 窗口截图）；已通过槽位注册、Client 模块 smoke test、HTTP API E2E 与 Host 工具注册检查验证接口链路。
 
 ## 开发 / 文件结构
 
@@ -221,12 +243,13 @@ dsh-depth-wallpaper/
 ├─ locale/{zh,en}.json       插件管理器文案
 ├─ icon.svg                  插件图标
 ├─ scripts/
-│  ├─ pipeline.py            推理流水线（LaMa + SDXL + Real-ESRGAN）
-│  ├─ setup_runtime.ps1      安装 / 修复运行时与模型
+│  ├─ pipeline.py            推理流水线（干净引导 + SDXL int8 + Real-ESRGAN + 调和色调协调）
+│  ├─ setup_runtime.ps1      安装 / 修复 / 瘦身运行时，可选 int8 量化
+│  ├─ quantize_sdxl.py       SDXL UNet int8 weight-only 量化与校验
 │  ├─ download_parallel.py   并行 Range 下载器
 │  └─ fetch_sdxl.py          下载 SDXL Inpainting fp16
 ├─ docs/
-│  ├─ preview.png            功能预览（Pexels 样图，Pexels License）
+│  ├─ preview.png            2.1 功能预览（Pexels 样图，Pexels License）
 │  ├─ THIRD_PARTY.md         第三方许可
 │  └─ VERIFICATION.md        验证记录
 ├─ CHANGELOG.md
@@ -235,17 +258,18 @@ dsh-depth-wallpaper/
 ```
 
 - `runtime/`、`景深壁纸输出/`、测试图片/输出、`.env` 等已在 `.gitignore` 中排除。
-- 语法检查：`node --check index.js client.js`；`python -m py_compile scripts/pipeline.py scripts/download_parallel.py scripts/fetch_sdxl.py`。
+- 语法检查：`node --check index.js client.js`；`python -m py_compile scripts/pipeline.py scripts/quantize_sdxl.py scripts/download_parallel.py scripts/fetch_sdxl.py`。
 - 本仓库不包含测试用二次元插画（版权归原画师 / 原作方）；公开预览图只使用 Pexels 允许免费使用的真人样图。
+- 2.1 的实现与验证由 DeepSeek Harness AI 助手（lead）在 Alan839618 的机器上完成；量化 / 引导 / 调和插值 / 体积优化均可在上述脚本与 `CHANGELOG.md` 中追溯。
 
 ## English overview
 
-**Depth Wallpaper 2.0** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, LaMa as a structure and tone anchor, SDXL Inpainting for crisp scene texture, frequency-separation blending, and Real-ESRGAN ×2 for the high-quality path. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
+**Depth Wallpaper 2.1** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. Version 2.1 removes the 2.0 ghost-person silhouette, LaMa smears, blurry 1 MP upscaling and visible boundary jumps, and shrinks the complete runtime from about 16.4 GB to 10.5 GB. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
 
 ## 贡献者 / Contributors
 
 - **Alan839618** — 项目作者、维护者
-- **DeepSeek Harness AI 助手（lead）** — 2.0 版实现、样图验证、文档与发布准备（AI 编程助手）
+- **DeepSeek Harness AI 助手（lead）** — 2.0 / 2.1 版实现、样图验证、文档与发布准备（AI 编程助手）
 
 > GitHub 的 Contributors 列表按已关联 GitHub 账号的提交作者自动统计；AI 助手没有 GitHub 账号，因此在这里署名致谢。
 

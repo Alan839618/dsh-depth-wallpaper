@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.0 双层图片生成流水线。
+"""景深壁纸 2.1 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -9,9 +9,15 @@
   - alpha.png       matte 诊断用灰度图
   - meta.json       尺寸、耗时、模型、覆盖率、提示词等信息
 
-2.0 背景流程：
-  - 真人：BiRefNet HR Matting / Portrait 抠图；SDXL Inpainting 0.1 依据可见场景
-    生成清晰、连续的背景结构与纹理；Real-ESRGAN x2 补足细节后按原图分辨率合成。
+2.1 背景流程：
+  - 干净底色引导：用人物周围可见背景做行插值，得到不含人影的低频引导图；
+    它只作为 SDXL 的弱初始信号（strength=0.99），避免把原人物轮廓带入 latent。
+  - 高分辨率 SDXL：高清档约 3MP（2048×1472 / 1408×2112），快速档约 2.5MP；
+    UNet 使用 int8 weight-only 量化（画质几乎无损，模型体积约减半、显存更低）。
+  - Real-ESRGAN x2：在 CUDA 上把生成背景提升约 4 倍像素后再缩回原图尺寸，
+    因此 12MP 以内的图片拥有原生级细节，而不是 1MP 放大后的“糊背景”。
+  - 清晰融合：不再用 LaMa 替换整块低频；SDXL 主导整块重建，只在遮罩边界带
+    做低频色调协调，并用距离场连续羽化（边界权重严格为 0）消除接缝。
   - 二次元：isnet-anime（若已安装，否则回退 BiRefNet）+ 动漫风格 SDXL Inpainting。
   - 自动识别：anime_real_cls MobileNetV3 ONNX 判断真人 / 二次元，可用参数覆盖。
   - 兼容模式：无显卡或生成式模型不可用时，自动回退 1.0 的 LaMa 背景补全。
@@ -39,20 +45,30 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "runtime"
 MODELS = RUNTIME / "models"
 SDXL_DIR = MODELS / "sdxl-inpaint"
+SDXL_UNET_FP16 = SDXL_DIR / "unet" / "diffusion_pytorch_model.fp16.safetensors"
+SDXL_UNET_INT8_DIR = SDXL_DIR / "unet-int8"
+SDXL_UNET_INT8 = SDXL_UNET_INT8_DIR / "diffusion_pytorch_model.safetensors"
 ISNET_MODEL = MODELS / "isnet_anime.onnx"
 ANIME_CLS_MODEL = MODELS / "anime_real_mobilenet.onnx"
 ANIME_CLS_META = MODELS / "anime_real_meta.json"
 ESRGAN_MODEL = MODELS / "real_esrgan_x2_fp16.onnx"
 
-# 供 pip 安装的 NVIDIA 运行库目录，ONNX Runtime（兼容模式与 Real-ESRGAN）使用。
-_nv_root = RUNTIME / "venv" / "Lib" / "site-packages" / "nvidia"
+# ONNX Runtime 的 CUDA EP 优先复用 PyTorch 自带的 CUDA / cuDNN 运行库，
+# 这样无需再安装约 2.4 GB 的 nvidia-* pip 包（它们和 torch/lib 是重复副本）。
+_site = RUNTIME / "venv" / "Lib" / "site-packages"
+_torch_lib = _site / "torch" / "lib"
+_dll_dirs = []
+if _torch_lib.is_dir():
+    _dll_dirs.append(_torch_lib)
+_nv_root = _site / "nvidia"
 if _nv_root.is_dir():
-    for _bin in _nv_root.glob("*/bin"):
-        try:
-            os.add_dll_directory(str(_bin))
-        except (AttributeError, OSError):
-            pass
-        os.environ["PATH"] = str(_bin) + os.pathsep + os.environ.get("PATH", "")
+    _dll_dirs.extend(sorted(p for p in _nv_root.glob("*/bin") if p.is_dir()))
+for _dll_dir in _dll_dirs:
+    try:
+        os.add_dll_directory(str(_dll_dir))
+    except (AttributeError, OSError):
+        pass
+    os.environ["PATH"] = str(_dll_dir) + os.pathsep + os.environ.get("PATH", "")
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -71,6 +87,11 @@ except Exception as exc:  # pragma: no cover - 环境损坏时给出可读错误
     _ORT_IMPORT_ERROR = exc
 else:
     _ORT_IMPORT_ERROR = None
+    if _torch_lib.is_dir() and hasattr(ort, "preload_dlls"):
+        try:
+            ort.preload_dlls(directory=str(_torch_lib))
+        except Exception as _exc:  # 回退到 PATH 查找，不影响后续 session 创建
+            sys.stderr.write(f"[depth-wallpaper] ort.preload_dlls skipped: {_exc}\n")
 
 
 class PipelineError(RuntimeError):
@@ -99,7 +120,7 @@ def _file_ok(path: Path, min_size: int = 50_000_000) -> bool:
 
 
 def _sdxl_files_ok() -> bool:
-    return all(
+    shared = all(
         _file_ok(SDXL_DIR / rel, 1 if not rel.endswith(".safetensors") else 50_000_000)
         for rel in (
             "model_index.json",
@@ -112,12 +133,14 @@ def _sdxl_files_ok() -> bool:
             "tokenizer/vocab.json",
             "tokenizer_2/merges.txt",
             "tokenizer_2/vocab.json",
-            "unet/config.json",
-            "unet/diffusion_pytorch_model.fp16.safetensors",
             "vae/config.json",
             "vae/diffusion_pytorch_model.fp16.safetensors",
         )
     )
+    if not shared:
+        return False
+    # 2.1 默认使用 int8 UNet（约 2.45 GB）；也兼容尚未量化的 2.0 fp16 UNet。
+    return _file_ok(SDXL_UNET_INT8, 1_000_000_000) or _file_ok(SDXL_UNET_FP16, 4_000_000_000)
 
 
 def _torch_ready() -> bool:
@@ -167,9 +190,6 @@ def choose_matte_model(quality: str, subject: str) -> tuple[Path, str, str]:
 def require_models(quality: str, subject: str, engine: str) -> tuple[Path, str, str, bool, list[str]]:
     """检查所需模型；返回 (matte_path, matte_label, matte_kind, use_generative, warnings)。"""
     warnings: list[str] = []
-    # LaMa 既用于兼容模式，也为 2.0 生成式流程提供可靠的背景结构与色调锚点。
-    if not _file_ok(MODELS / "biglama_dynamic.onnx", 50_000_000):
-        raise PipelineError("背景结构补全模型 LaMa 缺失或不完整：请运行脚本 scripts/setup_runtime.ps1 重新下载模型。")
     matte_path, matte_label, matte_kind = choose_matte_model(quality, subject)
     missing = [str(p) for p in (matte_path,) if not _file_ok(p, 50_000_000)]
     if missing:
@@ -188,12 +208,12 @@ def require_models(quality: str, subject: str, engine: str) -> tuple[Path, str, 
         if ok:
             use_generative = True
         else:
-            if not _file_ok(MODELS / "biglama_dynamic.onnx", 50_000_000):
-                raise PipelineError("背景补全模型不可用：" + reason + "；同时缺少 LaMa 兼容模型。请运行 scripts/setup_runtime.ps1。")
             log(f"generative engine unavailable, fallback to LaMa: {reason}")
             warnings.append("生成式场景重建暂不可用（" + reason + "），已回退到兼容模式；背景细节会少一些。")
     else:
         pass
+    if not use_generative and not _file_ok(MODELS / "biglama_dynamic.onnx", 50_000_000):
+        raise PipelineError("背景补全模型 LaMa 缺失或不完整：请运行脚本 scripts/setup_runtime.ps1 重新下载模型。")
     return matte_path, matte_label, matte_kind, use_generative, warnings
 
 
@@ -487,16 +507,111 @@ def build_prompts(subject: str, user_prompt: str) -> tuple[str, str, str]:
 # ---------------------------------------------------------------------------
 # 生成式背景重建（SDXL Inpainting + Real-ESRGAN）
 # ---------------------------------------------------------------------------
-def pick_gen_size(w: int, h: int, max_pixels: float) -> tuple[int, int]:
-    aspect = w / float(h)
-    gw = int(round(math.sqrt(max_pixels * aspect) / 8.0)) * 8
-    gw = int(np.clip(gw, 512, 1536))
-    gh = int(round((gw / aspect) / 8.0)) * 8
-    gh = int(np.clip(gh, 512, 1536))
+def pick_gen_size(w: int, h: int, max_pixels: float, max_side: int = 2304) -> tuple[int, int]:
+    """按统一比例把原图缩到生成像素预算，避免 2.0 的宽高独立夹取导致比例变形。"""
+    scale = min(1.0, math.sqrt(max_pixels / float(w * h)), max_side / float(max(w, h)))
+    gw = max(256, int(round(w * scale / 64.0)) * 64)
+    gh = max(256, int(round(h * scale / 64.0)) * 64)
     return gw, gh
 
 
-def _load_sdxl():
+def make_scene_guide(im: Image.Image, mask: np.ndarray, work_side: int = 768) -> tuple[Image.Image, dict]:
+    """由人物周围可见背景生成干净的行插值低频引导图（不含人物、不跑 LaMa）。
+
+    只作为 SDXL strength=0.99 的弱初始信号。之前直接把原图当 image 时，
+    约 6.8% 的初始 latent 会保留原人物轮廓：动漫天空出现人形阴影，真人 3MP
+    甚至把残留轮廓补成另一个人。换成不含人物的背景引导即可根治。
+    """
+    w, h = im.size
+    scale = min(1.0, work_side / float(max(w, h)))
+    sw, sh = max(32, int(round(w * scale))), max(32, int(round(h * scale)))
+    small = np.asarray(im.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    smask = np.asarray(
+        Image.fromarray(mask.astype(np.uint8) * 255, "L").resize((sw, sh), Image.Resampling.BILINEAR)
+    ) > 127
+    known = ~smask
+    if not known.any():
+        raise PipelineError("遮罩覆盖了全部画面，无法估算背景引导色。")
+    guide = small.copy()
+    xs = np.arange(sw)
+    row_has_known = np.zeros(sh, dtype=bool)
+    one_side_rows = 0
+    for y in range(sh):
+        kx = np.where(known[y])[0]
+        if kx.size == 0:
+            continue
+        row_has_known[y] = True
+        left_idx = np.searchsorted(kx, xs, side="right") - 1
+        right_idx = np.searchsorted(kx, xs, side="left")
+        left_ok = left_idx >= 0
+        right_ok = right_idx < kx.size
+        both = left_ok & right_ok
+        if both.any():
+            lx = kx[np.clip(left_idx, 0, kx.size - 1)]
+            rx = kx[np.clip(right_idx, 0, kx.size - 1)]
+            t = np.where(both, (xs - lx) / np.maximum(1, rx - lx), 0.0).astype(np.float32)
+            vals = small[y, lx] * (1.0 - t[:, None]) + small[y, rx] * t[:, None]
+            guide[y, both] = vals[both]
+        only_left = left_ok & ~right_ok
+        if only_left.any():
+            guide[y, only_left] = small[y, kx[-1]]
+            one_side_rows += 1
+        only_right = right_ok & ~left_ok
+        if only_right.any():
+            guide[y, only_right] = small[y, kx[0]]
+            one_side_rows += 1
+    # 整行都在遮罩里的情况：从上下最近的有信息行填充。
+    if not row_has_known.all():
+        good_rows = np.where(row_has_known)[0]
+        for y in range(sh):
+            if not row_has_known[y]:
+                nearest = good_rows[np.argmin(np.abs(good_rows - y))]
+                guide[y] = guide[nearest]
+    sigma = max(1.5, min(sh, sw) * 0.010)
+    blurred = ndimage.gaussian_filter(guide, (sigma, sigma, 0), mode="nearest")
+    guide = np.where(smask[..., None], blurred, small)
+    guide_img = Image.fromarray(np.clip(guide, 0, 255).round().astype(np.uint8), "RGB").resize(
+        (w, h), Image.Resampling.LANCZOS
+    )
+    arr = np.asarray(guide_img, dtype=np.float32)
+    orig_arr = np.asarray(im, dtype=np.float32)
+    arr[~mask] = orig_arr[~mask]
+    info = {
+        "method": "row-interpolation",
+        "workSize": [sw, sh],
+        "emptyRows": int((~row_has_known).sum()),
+        "oneSideRows": int(one_side_rows),
+    }
+    log(f"scene guide: work={sw}x{sh} emptyRows={info['emptyRows']} oneSideRows={one_side_rows}")
+    return Image.fromarray(np.clip(arr, 0, 255).round().astype(np.uint8), "RGB"), info
+
+
+def _load_quantized_unet():
+    """用 optimum-quanto 读取 int8 weight-only 的 UNet。
+
+    Diffusers 0.41 的 QuantoConfig 加载路径只支持 Linear 且与直接 save_pretrained
+    的 state dict 不兼容；这里在空模型上重建 QModule 结构，再加载已保存的
+    `_data/_scale` 权重（缺失/多余键均为 0，数值与 fp16 模型一致）。
+    """
+    from accelerate import init_empty_weights
+    from diffusers import UNet2DConditionModel
+    from optimum.quanto import qint8, quantize
+    from safetensors.torch import load_file
+
+    cfg = UNet2DConditionModel.load_config(str(SDXL_UNET_INT8_DIR))
+    with init_empty_weights():
+        unet = UNet2DConditionModel.from_config(cfg)
+    quantize(unet, weights=qint8, activations=None)
+    state = load_file(str(SDXL_UNET_INT8))
+    missing, unexpected = unet.load_state_dict(state, strict=False, assign=True)
+    if missing or unexpected:
+        raise RuntimeError(f"int8 UNet 权重不匹配：缺少 {len(missing)} 项，多余 {len(unexpected)} 项")
+    if any(p.is_meta for p in unet.parameters()):
+        raise RuntimeError("int8 UNet 仍有未初始化参数")
+    return unet
+
+
+def _load_sdxl() -> tuple[object, str]:
     import torch
     from diffusers import StableDiffusionXLInpaintPipeline
 
@@ -505,27 +620,42 @@ def _load_sdxl():
         torch.backends.cudnn.allow_tf32 = True
     except Exception:
         pass
+    extra = {}
+    precision = "fp16"
+    if _file_ok(SDXL_UNET_INT8, 1_000_000_000):
+        try:
+            extra["unet"] = _load_quantized_unet()
+            precision = "int8"
+            log("sdxl unet: int8 weight-only (2.45 GB on disk)")
+        except Exception as exc:
+            log(f"int8 unet unavailable: {exc}")
+            if not _file_ok(SDXL_UNET_FP16, 4_000_000_000):
+                raise PipelineError("SDXL int8 UNet 加载失败，且没有可回退的 fp16 UNet。请运行 scripts/setup_runtime.ps1。") from exc
+    elif not _file_ok(SDXL_UNET_FP16, 4_000_000_000):
+        raise PipelineError("缺少 SDXL 背景重建模型。请运行 scripts/setup_runtime.ps1。")
     pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
         str(SDXL_DIR),
         torch_dtype=torch.float16,
         variant="fp16",
         use_safetensors=True,
         local_files_only=True,
+        **extra,
     )
     pipe.enable_model_cpu_offload()
+    # diffusers 0.41 的 tiling/slicing 在 VAE 上，而不是在 Pipeline 上。
     try:
-        pipe.enable_vae_tiling()
-    except Exception:
-        pass
+        pipe.vae.enable_tiling()
+    except Exception as exc:
+        log(f"vae tiling unavailable: {exc}")
     try:
-        pipe.enable_vae_slicing()
-    except Exception:
-        pass
+        pipe.vae.enable_slicing()
+    except Exception as exc:
+        log(f"vae slicing unavailable: {exc}")
     try:
         pipe.set_progress_bar_config(disable=True)
     except Exception:
         pass
-    return pipe
+    return pipe, precision
 
 
 def run_sdxl_inpaint(
@@ -534,26 +664,30 @@ def run_sdxl_inpaint(
     subject: str,
     quality: str,
     user_prompt: str,
+    guide: Image.Image,
 ) -> tuple[Image.Image, dict, float, tuple[int, int]]:
-    """用 SDXL Inpainting 依据未遮挡区域生成完整背景；返回 gen 分辨率图与信息。"""
+    """高分辨率 SDXL Inpainting：干净背景引导 + 弱初始信号 + 整块重建。"""
     w, h = im.size
-    max_pixels = 1_050_000 if quality == "high" else 800_000
-    gw, gh = pick_gen_size(w, h, max_pixels)
+    budget = 3_000_000.0 if quality == "high" else 2_500_000.0
+    pixels = float(w * h)
+    target_pixels = min(budget, pixels if pixels < 1_400_000.0 else max(1_400_000.0, pixels * 0.50))
+    gw, gh = pick_gen_size(w, h, target_pixels)
     steps = 28 if quality == "high" else 16
     guidance = 7.5
     seed = 20261219
+    strength = 0.99
     prompt, negative, translated = build_prompts(subject, user_prompt)
-    log(f"sdxl gen size={gw}x{gh} steps={steps} guidance={guidance} seed={seed} subject={subject}")
+    log(f"sdxl gen size={gw}x{gh} ({gw * gh / 1e6:.2f}MP) steps={steps} guidance={guidance} strength={strength} seed={seed} subject={subject}")
     log(f"sdxl prompt: {prompt}")
     log(f"sdxl negative: {negative}")
 
-    progress("engine_load", 0.54, "正在加载场景细节重建模型：SDXL Inpainting（首次约 10–40 秒）…")
+    progress("engine_load", 0.38, "正在加载高分辨率场景重建模型：SDXL Inpainting…")
     t_load = time.perf_counter()
-    pipe = _load_sdxl()
+    pipe, precision = _load_sdxl()
     load_ms = (time.perf_counter() - t_load) * 1000.0
-    log(f"sdxl loaded in {load_ms:.0f}ms")
+    log(f"sdxl loaded in {load_ms:.0f}ms (unet={precision})")
 
-    im_gen = im.resize((gw, gh), Image.Resampling.LANCZOS)
+    im_gen = guide.resize((gw, gh), Image.Resampling.LANCZOS)
     mask_small = np.asarray(
         Image.fromarray((mask.astype(np.uint8) * 255), "L").resize((gw, gh), Image.Resampling.BILINEAR),
         dtype=np.float32,
@@ -565,20 +699,23 @@ def run_sdxl_inpaint(
     state = {"last_emit": 0.0}
 
     def on_step_end(p, step, timestep, callback_kwargs):
-        # 进度条从 0.56 平滑走到 0.86。
         now = time.perf_counter()
         if now - state["last_emit"] > 0.6 or step + 1 >= steps:
             state["last_emit"] = now
             progress(
                 "inpaint",
-                0.56 + 0.30 * (step + 1) / float(steps),
-                f"正在依据可见背景生成清晰纹理：第 {step + 1}/{steps} 步…",
+                0.42 + 0.38 * (step + 1) / float(steps),
+                f"正在依据背景引导生成高分辨率纹理：第 {step + 1}/{steps} 步…",
             )
         return callback_kwargs
 
-    progress("inpaint", 0.56, "正在依据结构锚点生成清晰的海面、天空、建筑等细节…")
+    progress("inpaint", 0.42, "正在重塑天空、海面、山林或街道的高分辨率结构与纹理…")
     t_gen = time.perf_counter()
     torch = __import__("torch")
+    try:
+        torch.cuda.reset_peak_memory_stats()
+    except Exception:
+        pass
     generator = torch.Generator(device="cuda").manual_seed(seed)
     try:
         result = pipe(
@@ -588,7 +725,7 @@ def run_sdxl_inpaint(
             mask_image=mask_gen_img,
             width=gw,
             height=gh,
-            strength=0.99,
+            strength=strength,
             num_inference_steps=steps,
             guidance_scale=guidance,
             generator=generator,
@@ -607,82 +744,166 @@ def run_sdxl_inpaint(
             pass
     gen_ms = (time.perf_counter() - t_gen) * 1000.0
     painted_gen = result.images[0].convert("RGB")
-    log(f"sdxl generation done: {gen_ms:.0f}ms")
+    try:
+        peak_mb = round(torch.cuda.max_memory_allocated() / (1024.0 * 1024.0))
+    except Exception:
+        peak_mb = None
+    log(f"sdxl generation done: {gen_ms:.0f}ms peakVram={peak_mb}MB")
     info = {
         "prompt": prompt,
         "negative": negative,
         "userPrompt": translated,
         "steps": steps,
         "guidance": guidance,
+        "strength": strength,
         "seed": seed,
         "genSize": [gw, gh],
         "loadMs": round(load_ms),
         "genMs": round(gen_ms),
+        "unetPrecision": precision,
+        "peakVramMb": peak_mb,
+        "model": f"SDXL Inpainting 0.1（{precision} UNet）",
     }
     return painted_gen, info, load_ms + gen_ms, (gw, gh)
 
 
-def blend_lowfreq_highfreq(lama_painted: Image.Image, sdxl_gen: Image.Image, gw: int, gh: int, quality: str) -> tuple[Image.Image, float]:
-    """LaMa 负责色调/结构低频锚点，SDXL 负责高频纹理与清晰细节。
-
-    直接使用 SDXL 结果常出现“补全区比周围暗/灰一个色阶”的人形色块；把 SDXL 的
-    高频细节叠加到 LaMa 的低频结构上，可以同时得到与周围背景一致的曝光和清晰纹理。
-    """
-    lama_arr = np.asarray(lama_painted.resize((gw, gh), Image.Resampling.LANCZOS), dtype=np.float32)
-    sdxl_arr = np.asarray(sdxl_gen.convert("RGB"), dtype=np.float32)
-    if lama_arr.shape != sdxl_arr.shape:
-        raise PipelineError("内部错误：背景结构图与细节图尺寸不一致。")
-    sigma = max(4.0, min(gw, gh) * (0.008 if quality == "high" else 0.009))
-    lama_low = ndimage.gaussian_filter(lama_arr, (sigma, sigma, 0), mode="nearest")
-    sdxl_low = ndimage.gaussian_filter(sdxl_arr, (sigma, sigma, 0), mode="nearest")
-    hybrid = np.clip(sdxl_arr + (lama_low - sdxl_low), 0.0, 255.0).round().astype(np.uint8)
-    log(f"hybrid blend: size={gw}x{gh} sigma={sigma:.1f}")
-    return Image.fromarray(hybrid, "RGB"), sigma
-
-
-def _run_esrgan_cpu(painted: Image.Image, model_path: Path) -> tuple[Image.Image, float]:
-    """Real-ESRGAN x2 ONNX（FaceFusion 导出，动态输入、RGB 0..1、NCHW）。"""
+def _run_esrgan(painted: Image.Image, model_path: Path, prefer_cuda: bool = True) -> tuple[Image.Image, float, str]:
+    """Real-ESRGAN x2 ONNX（动态输入、RGB 0..1、NCHW）；优先 CUDA，失败回退 CPU。"""
     t0 = time.perf_counter()
+    arr = np.ascontiguousarray(
+        np.asarray(painted.convert("RGB"), dtype=np.float32).transpose(2, 0, 1)[None] / 255.0,
+        dtype=np.float32,
+    )
     so = ort.SessionOptions()
     so.log_severity_level = 3
-    sess = ort.InferenceSession(str(model_path), sess_options=so, providers=["CPUExecutionProvider"])
-    inp = sess.get_inputs()[0]
-    arr = np.asarray(painted.convert("RGB"), dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
-    out = sess.run(None, {inp.name: np.ascontiguousarray(arr, dtype=np.float32)})[0]
+
+    def run(providers):
+        sess = ort.InferenceSession(str(model_path), sess_options=so, providers=providers)
+        actual = (sess.get_providers() or ["CPUExecutionProvider"])[0]
+        out = sess.run(None, {sess.get_inputs()[0].name: arr})[0]
+        del sess
+        return out, actual
+
+    if prefer_cuda:
+        try:
+            out, actual = run(["CUDAExecutionProvider", "CPUExecutionProvider"])
+        except Exception as exc:
+            log(f"esrgan CUDA failed, retrying on CPU: {exc}")
+            out, actual = run(["CPUExecutionProvider"])
+    else:
+        out, actual = run(["CPUExecutionProvider"])
     out = np.asarray(out, dtype=np.float32)[0].transpose(1, 2, 0)
     if float(out.max()) > 1.5:
         out = out / 255.0
     out = np.clip(out, 0.0, 1.0)
     img = Image.fromarray((out * 255.0).round().astype(np.uint8), "RGB")
     ms = (time.perf_counter() - t0) * 1000.0
-    return img, ms
+    device = "CUDA" if actual.startswith("CUDA") else "CPU"
+    return img, ms, device
 
 
-def upscale_painted(painted_gen: Image.Image, w: int, h: int, quality: str, subject: str, esrgan_available: bool) -> tuple[Image.Image, str, float]:
-    """把生成背景放大到原图尺寸。高清档优先 Real-ESRGAN x2，失败回退 Lanczos + 轻锐化。"""
+def upscale_painted(
+    painted_gen: Image.Image,
+    w: int,
+    h: int,
+    quality: str,
+    subject: str,
+    esrgan_available: bool,
+    prefer_cuda: bool = True,
+) -> tuple[Image.Image, str, float]:
+    """把生成背景提升到原图尺寸。两档都优先 Real-ESRGAN ×2，失败回退 Lanczos。"""
     t0 = time.perf_counter()
     painted = painted_gen
     upscaler = "lanczos"
-    if quality == "high" and esrgan_available and ort is not None and _file_ok(ESRGAN_MODEL, 5_000_000):
+    if esrgan_available and ort is not None and _file_ok(ESRGAN_MODEL, 5_000_000):
         try:
-            progress("detail", 0.90, "正在提升生成背景的细节与清晰度（Real-ESRGAN x2）…")
-            enhanced, ms = _run_esrgan_cpu(painted_gen, ESRGAN_MODEL)
-            log(f"esrgan done: {ms:.0f}ms {painted_gen.size} -> {enhanced.size}")
+            progress("detail", 0.86, "正在提升生成背景的细节与清晰度（Real-ESRGAN x2 · CUDA）…")
+            enhanced, ms, device = _run_esrgan(painted_gen, ESRGAN_MODEL, prefer_cuda=prefer_cuda)
+            log(f"esrgan done: {ms:.0f}ms device={device} {painted_gen.size} -> {enhanced.size}")
             painted = enhanced
-            upscaler = "Real-ESRGAN x2"
+            upscaler = f"Real-ESRGAN x2（{device}）"
         except Exception as exc:
             log(f"esrgan failed, fallback to lanczos: {exc}")
             painted = painted_gen
     if painted.size != (w, h):
         painted = painted.resize((w, h), Image.Resampling.LANCZOS)
     if upscaler == "lanczos":
-        # 低分辨率生成后直接放大时做轻度锐化，避免看起来发糊；只在遮罩内参与合成。
-        painted = painted.filter(ImageFilter.UnsharpMask(radius=1.2, percent=45, threshold=2))
+        painted = painted.filter(ImageFilter.UnsharpMask(radius=1.2, percent=40, threshold=2))
     else:
-        # ESRGAN 后做极轻的收尾，避免锐化过头产生白边。
-        painted = painted.filter(ImageFilter.UnsharpMask(radius=0.8, percent=18, threshold=2))
+        # ESRGAN 补足中高频后只做极轻收尾；动漫稍轻，避免手绘边缘塑料化。
+        painted = painted.filter(ImageFilter.UnsharpMask(radius=0.8, percent=6 if subject == "anime" else 8, threshold=2))
     ms = (time.perf_counter() - t0) * 1000.0
     return painted, upscaler, ms
+
+
+def harmonize_boundary(orig: Image.Image, painted: Image.Image, mask: np.ndarray) -> tuple[Image.Image, dict]:
+    """用调和插值（Laplace）把边界色差平滑外推到整个遮罩，只校色调不换结构。
+
+    2.0 用 LaMa 低频替换整个遮罩（等价于让 SDXL 只剩高频），导致动漫灰黑竖条
+    与真人海浪中尺度被抹平；而完全不做低频校正时，SDXL 整块天空/海面会比
+    周围偏亮，合成后又出现人形明暗轮廓。这里在遮罩边界比较“原图可见区低频”
+    与“生成图低频”的差值，再以边界值为 Dirichlet 条件在洞内求解 Laplace 方程，
+    得到一张平滑的低频校正面具；把它加到 SDXL 结果上既保持整块细节清晰，
+    又让颜色 / 曝光从边界到中心自然过渡。
+    """
+    H, W = mask.shape
+    sw = max(64, int(round(W * min(1.0, 512.0 / float(max(W, H))))))
+    sh = max(64, int(round(H * sw / float(W))))
+    s_orig = np.asarray(orig.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    s_paint = np.asarray(painted.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    s_mask = np.asarray(
+        Image.fromarray(mask.astype(np.uint8) * 255, "L").resize((sw, sh), Image.Resampling.BILINEAR)
+    ) > 127
+    sigma = max(1.5, max(4.0, 0.004 * min(H, W)) * sw / W)
+    known = (~s_mask).astype(np.float32)
+    hole = s_mask.astype(np.float32)
+    G3 = lambda a: ndimage.gaussian_filter(a, (sigma, sigma, 0), mode="nearest")
+    G2 = lambda a: ndimage.gaussian_filter(a, (sigma, sigma), mode="nearest")
+    o_lp = G3(s_orig * known[..., None]) / (G2(known)[..., None] + 1e-6)
+    p_lp = G3(s_paint * hole[..., None]) / (G2(hole)[..., None] + 1e-6)
+    diff = np.clip(o_lp - p_lp, -40.0, 40.0)
+    diff = np.nan_to_num(diff, nan=0.0, posinf=0.0, neginf=0.0)
+    d = ndimage.distance_transform_edt(s_mask)
+    layer = s_mask & (d <= 2.0)
+    D = np.zeros((sh, sw, 3), dtype=np.float32)
+    D[layer] = diff[layer]
+    active = s_mask & ~layer
+    iterations = 0
+    if active.any():
+        for iterations in range(1, 1201):
+            pad = np.pad(D, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            avg = (pad[:-2, 1:-1] + pad[2:, 1:-1] + pad[1:-1, :-2] + pad[1:-1, 2:]) * 0.25
+            delta = float(np.abs(avg[active] - D[active]).max())
+            D[active] = avg[active]
+            if delta < 0.02:
+                break
+    D = ndimage.gaussian_filter(D, (0.6, 0.6, 0), mode="nearest")
+    D = np.clip(D, -48.0, 48.0)
+    D[~s_mask] = 0.0
+    off_channels = [
+        np.asarray(
+            Image.fromarray(np.ascontiguousarray(D[..., c], dtype=np.float32), "F").resize(
+                (W, H), Image.Resampling.BILINEAR
+            ),
+            dtype=np.float32,
+        )
+        for c in range(3)
+    ]
+    offset = np.stack(off_channels, axis=-1)
+    offset[~mask] = 0.0
+    paint_arr = np.asarray(painted, dtype=np.float32)
+    arr = paint_arr + offset
+    arr[~mask] = paint_arr[~mask]
+    arr = np.clip(arr, 0.0, 255.0)
+    info = {
+        "method": "harmonic-laplace",
+        "workSize": [sw, sh],
+        "iterations": iterations,
+        "maxOffset": round(float(np.abs(offset).max()), 2),
+        "meanOffset": round(float(np.abs(offset[mask]).mean()), 2),
+    }
+    log(f"harmonic harmonize: work={sw}x{sh} iterations={iterations} maxOffset={info['maxOffset']} meanOffset={info['meanOffset']}")
+    return Image.fromarray(arr.round().astype(np.uint8), "RGB"), info
 
 
 # ---------------------------------------------------------------------------
@@ -792,16 +1013,16 @@ def run_lama(
 # ---------------------------------------------------------------------------
 # 合成、保存、校验
 # ---------------------------------------------------------------------------
-def composite_scene(orig: Image.Image, painted: Image.Image, mask: np.ndarray, feather_sigma: float = 1.35) -> Image.Image:
+def composite_scene(orig: Image.Image, painted: Image.Image, mask: np.ndarray, feather_px: float = 12.0) -> Image.Image:
     """仅替换遮罩内部；遮罩外的每个像素都保持原图字节不变。
 
-    feather_sigma 控制遮罩内侧的羽化宽度。生成式重建的背景在遮罩边缘与原始背景
-    有极轻微色差，适当加宽羽化（约卷积半径的 1/4）可消除“人形轮廓”接缝；宽羽化
-    仍远小于遮罩外扩半径，不会把人物边缘重新带回来。
+    2.0 的 gaussian(mask)*1.18 + where(mask) 在边界处从 0 直接跳到约 0.59，
+    反而会产生一条可见的轮廓接缝。2.1 改用距离场：边界权重严格为 0，
+    向内按 smoothstep 平滑升到 1；羽化宽度小于外扩半径，不会带回人物边缘。
     """
-    m = mask.astype(np.float32)
-    soft = ndimage.gaussian_filter(m, sigma=max(0.5, float(feather_sigma)), mode="nearest")
-    soft = np.clip(soft * 1.18, 0.0, 1.0)
+    dist = ndimage.distance_transform_edt(mask)
+    t = np.clip(dist / max(0.5, float(feather_px)), 0.0, 1.0)
+    soft = t * t * (3.0 - 2.0 * t)
     soft = np.where(mask, soft, 0.0)
     orig_arr = np.asarray(orig, dtype=np.float32)
     paint_arr = np.asarray(painted, dtype=np.float32)
@@ -821,12 +1042,12 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.0）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.1）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
-            f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 2.0）' if quality == 'high' else '快速（BiRefNet Portrait 1024 + SDXL 2.0）'}",
+            f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
-            f"背景重建：{'LaMa 结构 + SDXL Inpainting 纹理 + Real-ESRGAN x2' if engine == 'generative' else ('LaMa 大遮挡保守补全' if engine == 'conservative' else 'LaMa 兼容模式')}",
+            f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
             "",
             "foreground.png —— 人物层：RGBA PNG，只有人物，背景透明。",
@@ -840,6 +1061,8 @@ def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: i
             "4. 本插件在本机离线计算；原始图片不会离开这台电脑。",
             "5. 被人物挡住的背景由 SDXL 生成式重建，是合理推断而非真实找回；",
             "   人物占画面比例越大，越需要检查场景层是否符合预期，可在界面里填写背景描述重试。",
+            "6. 2.1 起背景以 2.5–3MP 生成后再用 Real-ESRGAN ×2 提升到原生级细节；",
+            "   12MP 以内的原图可 1:1 覆盖，更大的图片会先得到约 10–12MP 的细节再缩放。",
             "",
             "生成时间：" + datetime.now().isoformat(timespec="seconds"),
         ]
@@ -934,6 +1157,8 @@ def main() -> int:
         log(f"mask: coverage={mask_coverage:.4f} radius={dilate_radius} person={person_coverage:.4f}")
         if mask_coverage > 0.72:
             warnings.append("人物及边缘区域占画面比例较大，补全的背景会更依赖模型推断；建议检查场景层的自然度，必要时换构图或填写背景描述。")
+        elif mask_coverage > 0.48 and not translate_prompt(args.prompt):
+            warnings.append("人物遮挡面积较大，背景由模型依据周围可见画面推断；建议检查场景层，必要时填写背景描述后重试。")
 
         # 4) 背景生成
         background_engine = "generative" if use_generative else "classic"
@@ -945,69 +1170,58 @@ def main() -> int:
         inpaint_size = (0, 0)
         sdxl_load_ms = 0
         sdxl_gen_ms = 0
-        lama_painted = None
-        lama_cost = 0
-        lama_device = "CPU"
-        lama_size = (0, 0)
-        hybrid_sigma = 0.0
-        feather_sigma = 1.35
+        inpaint_precision = ""
+        peak_vram_mb = None
+        guide_info: dict = {}
+        harmonize_info: dict = {}
+        guide_ms = 0.0
+        feather_px = 12.0
 
         if use_generative:
             try:
-                # 4a) LaMa：先补出与周围色调一致的低频结构与色块（例如海平线、天空/海面/沙滩的明暗带）。
-                lama_painted, lama_device, lama_cost, lama_size = run_lama(
-                    im,
-                    mask,
-                    1365 if args.quality == "high" else 1024,
-                    2_000_000 if args.quality == "high" else 1_300_000,
-                    MODELS / "biglama_dynamic.onnx",
-                    progress_start=0.33,
-                    progress_span=0.19,
-                )
-                timings["lamaMs"] = round(lama_cost)
+                # 4a) 用可见背景估算一张干净、不含人影的低频引导图。
+                progress("guide", 0.33, "正在根据人物周围的可见背景估算色调与结构引导…")
+                t_guide = time.perf_counter()
+                guide_img, guide_info = make_scene_guide(im, mask)
+                guide_ms = (time.perf_counter() - t_guide) * 1000.0
+                timings["guideMs"] = round(guide_ms)
 
-                # 4b) 大遮挡保守模式：没有背景描述时跳过 SDXL，避免大洞生成“空中楼阁”式伪影。
-                if mask_coverage > 0.48 and not translate_prompt(args.prompt):
-                    painted = lama_painted
-                    inpaint_device = lama_device
-                    inpaint_size = lama_size
-                    inpaint_model = "LaMa（大遮挡保守模式）"
-                    background_engine = "conservative"
-                    upscaler = "lanczos"
-                    feather_sigma = float(np.clip(dilate_radius * 0.10, 1.35, 8.0))
-                    timings["inpaintMs"] = round(lama_cost)
-                    warnings.append(
-                        f"人物及边缘区域占画面约 {mask_coverage * 100:.0f}%，大遮挡下直接生成纹理容易产生伪影；"
-                        "本次已使用保守的 LaMa 结构补全（背景较平滑）。可在「背景描述」填写具体场景（例如：蓝天、白云、海平线）后重试 2.0 细节重建。"
-                    )
-                    log("large mask conservative mode: skip SDXL, keep LaMa structure")
-                else:
-                    # 4c) SDXL：在 LaMa 结构提示下生成清晰的高频纹理与细节，再用频率分离融合。
-                    progress("inpaint", 0.52, "背景结构已补全，正在生成清晰纹理与细节（SDXL Inpainting）…")
-                    painted_gen, sdxl_info, gen_cost, gen_size = run_sdxl_inpaint(
-                        im, mask, subject_resolved, args.quality, args.prompt
-                    )
-                    background_prompt = sdxl_info["prompt"]
-                    background_negative = sdxl_info["negative"]
-                    sdxl_load_ms = sdxl_info["loadMs"]
-                    sdxl_gen_ms = sdxl_info["genMs"]
-                    inpaint_model = "SDXL Inpainting 0.1"
-                    inpaint_device = "CUDA"
-                    inpaint_size = gen_size
-                    progress("blend", 0.88, "正在融合结构补全与生成纹理，保持周围色调并消除接缝…")
-                    hybrid_gen, hybrid_sigma = blend_lowfreq_highfreq(
-                        lama_painted, painted_gen, gen_size[0], gen_size[1], args.quality
-                    )
-                    progress("detail", 0.90, "正在把生成背景提升到原图分辨率并匹配清晰度…")
-                    painted, upscaler, upscale_cost = upscale_painted(
-                        hybrid_gen, w, h, args.quality, subject_resolved, _file_ok(ESRGAN_MODEL, 5_000_000)
-                    )
-                    timings["upscaleMs"] = round(upscale_cost)
-                    timings["inpaintMs"] = round(lama_cost + gen_cost + upscale_cost)
-                    log(
-                        f"background generated: engine=hybrid(LaMa+SDXL) gen={gen_size} sigma={hybrid_sigma:.1f} "
-                        f"upscaler={upscaler} total={timings['inpaintMs']}ms"
-                    )
+                # 4b) 高分辨率 SDXL：干净引导只作为 strength=0.99 的弱初始信号。
+                painted_gen, sdxl_info, gen_cost, gen_size = run_sdxl_inpaint(
+                    im, mask, subject_resolved, args.quality, args.prompt, guide_img
+                )
+                background_prompt = sdxl_info["prompt"]
+                background_negative = sdxl_info["negative"]
+                sdxl_load_ms = sdxl_info["loadMs"]
+                sdxl_gen_ms = sdxl_info["genMs"]
+                inpaint_model = "SDXL Inpainting 0.1"
+                inpaint_precision = sdxl_info["unetPrecision"]
+                peak_vram_mb = sdxl_info.get("peakVramMb")
+                inpaint_device = "CUDA"
+                inpaint_size = gen_size
+
+                # 4c) Real-ESRGAN ×2 提升到原生级像素后缩放回精确原图尺寸。
+                painted, upscaler, upscale_cost = upscale_painted(
+                    painted_gen,
+                    w,
+                    h,
+                    args.quality,
+                    subject_resolved,
+                    _file_ok(ESRGAN_MODEL, 5_000_000),
+                    prefer_cuda=True,
+                )
+                timings["upscaleMs"] = round(upscale_cost)
+
+                # 4d) 只在边界带协调色调；洞中心保留 SDXL 的全频细节。
+                progress("harmonize", 0.91, "正在用调和插值协调背景的色调与曝光，同时保持内部清晰细节…")
+                t_harmonize = time.perf_counter()
+                painted, harmonize_info = harmonize_boundary(im, painted, mask)
+                timings["harmonizeMs"] = round((time.perf_counter() - t_harmonize) * 1000.0)
+                timings["inpaintMs"] = round(gen_cost + upscale_cost + timings["harmonizeMs"] + guide_ms)
+                log(
+                    f"background generated: engine=sdxl gen={gen_size} unet={inpaint_precision} "
+                    f"upscaler={upscaler} guide={guide_ms:.0f}ms total={timings['inpaintMs']}ms"
+                )
             except Exception as exc:
                 if args.engine != "auto":
                     raise
@@ -1015,37 +1229,44 @@ def main() -> int:
                 warnings.append("生成式背景重建失败，已自动回退到兼容模式；背景细节会少一些。")
                 use_generative = False
                 background_engine = "classic"
+                guide_info = {}
+                harmonize_info = {}
 
         if not use_generative:
-            if lama_painted is not None:
-                # LaMa 结构补全已经成功，SDXL 细节阶段失败：直接保留 LaMa 结果，不重复等待。
-                painted = lama_painted
-                inpaint_device = lama_device
-                inpaint_size = lama_size
-                inpaint_cost = lama_cost
-            else:
-                painted, inpaint_device, inpaint_cost, inpaint_size = run_lama(
-                    im,
-                    mask,
-                    2048 if args.quality == "high" else 1536,
-                    3_300_000 if args.quality == "high" else 2_000_000,
-                    MODELS / "biglama_dynamic.onnx",
-                    progress_start=0.56,
-                    progress_span=0.18,
-                )
+            painted, inpaint_device, inpaint_cost, inpaint_size = run_lama(
+                im,
+                mask,
+                2048 if args.quality == "high" else 1536,
+                3_300_000 if args.quality == "high" else 2_000_000,
+                MODELS / "biglama_dynamic.onnx",
+                progress_start=0.42,
+                progress_span=0.38,
+            )
             timings["inpaintMs"] = round(inpaint_cost)
+            timings["lamaMs"] = round(inpaint_cost)
             background_engine = "classic"
             inpaint_model = "LaMa"
+            inpaint_precision = ""
+            peak_vram_mb = None
             upscaler = "lanczos"
-            feather_sigma = 1.35
             background_prompt = ""
             background_negative = ""
+            progress("harmonize", 0.86, "正在用调和插值协调背景的色调与曝光…")
+            t_harmonize = time.perf_counter()
+            painted, harmonize_info = harmonize_boundary(im, painted, mask)
+            timings["harmonizeMs"] = round((time.perf_counter() - t_harmonize) * 1000.0)
+            timings["inpaintMs"] = round(inpaint_cost + timings["harmonizeMs"])
 
         # 5) 合成、导出
         if background_engine == "generative":
-            feather_sigma = float(np.clip(dilate_radius * 0.25, 1.35, 20.0))
-        progress("compose", 0.93, "正在合成场景层并保留遮罩外的原始背景细节…")
-        background = composite_scene(im, painted, mask, feather_sigma=feather_sigma)
+            # 更宽的连续羽化：生成区通常比原图可见区更锐，渐变到原图可避免 1:1 下
+            # 出现一条“纹理锐度突变”的竖直/轮廓线；同时保留至少 8px 安全边距，
+            # 不会触及人物 alpha 边缘。
+            feather_px = float(np.clip(min(dilate_radius - 8.0, dilate_radius * 0.72), 2.0, 48.0))
+        else:
+            feather_px = float(np.clip(dilate_radius * 0.25, 1.5, 20.0))
+        progress("compose", 0.94, "正在合成场景层并保留遮罩外的原始背景细节…")
+        background = composite_scene(im, painted, mask, feather_px=feather_px)
         foreground = im.convert("RGBA")
         foreground.putalpha(alpha_img)
 
@@ -1083,7 +1304,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.0.0",
+            "version": "2.1.0",
             "width": w,
             "height": h,
             "quality": args.quality,
@@ -1094,24 +1315,30 @@ def main() -> int:
             "matteDevice": matte_device,
             "backgroundEngine": background_engine,
             "backgroundModel": (
-                "LaMa + SDXL Inpainting 0.1"
+                f"{inpaint_model} + {upscaler} + 调和色调协调"
                 if background_engine == "generative"
-                else ("LaMa（大遮挡保守模式）" if background_engine == "conservative" else "LaMa（兼容模式）")
+                else "LaMa（兼容模式）"
             ),
             "inpaintDevice": inpaint_device,
             "inpaintSize": [int(inpaint_size[0]), int(inpaint_size[1])],
             "inpaintModel": inpaint_model,
+            "inpaintPrecision": inpaint_precision,
+            "sdxlPeakVramMb": peak_vram_mb,
             "upscaler": upscaler,
             "backgroundPrompt": background_prompt,
             "backgroundPromptUser": translate_prompt(args.prompt),
             "backgroundNegativePrompt": background_negative,
+            "guide": guide_info,
+            "harmonize": harmonize_info,
             "matteMs": timings["matteMs"],
+            "guideMs": timings.get("guideMs", 0),
             "sdxlLoadMs": sdxl_load_ms,
             "sdxlGenMs": sdxl_gen_ms,
             "lamaMs": timings.get("lamaMs", 0),
-            "hybridSigma": round(float(hybrid_sigma), 2),
-            "featherSigma": round(float(feather_sigma), 2),
+            "featherPx": round(float(feather_px), 2),
+            "featherSigma": round(float(feather_px), 2),
             "upscaleMs": timings.get("upscaleMs", 0),
+            "harmonizeMs": timings.get("harmonizeMs", 0),
             "inpaintMs": timings["inpaintMs"],
             "totalMs": timings["totalMs"],
             "personCoverage": round(person_coverage, 5),

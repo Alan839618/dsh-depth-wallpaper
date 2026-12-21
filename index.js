@@ -27,8 +27,9 @@ const ANIME_MATTE_MODEL = path.join(MODELS_DIR, 'isnet_anime.onnx');
 const ANIME_CLASSIFIER = path.join(MODELS_DIR, 'anime_real_mobilenet.onnx');
 const ESRGAN_MODEL = path.join(MODELS_DIR, 'real_esrgan_x2_fp16.onnx');
 const SDXL_DIR = path.join(MODELS_DIR, 'sdxl-inpaint');
-const SDXL_WEIGHTS = [
-  path.join(SDXL_DIR, 'unet', 'diffusion_pytorch_model.fp16.safetensors'),
+const SDXL_UNET_FP16 = path.join(SDXL_DIR, 'unet', 'diffusion_pytorch_model.fp16.safetensors');
+const SDXL_UNET_INT8 = path.join(SDXL_DIR, 'unet-int8', 'diffusion_pytorch_model.safetensors');
+const SDXL_SHARED_WEIGHTS = [
   path.join(SDXL_DIR, 'text_encoder', 'model.fp16.safetensors'),
   path.join(SDXL_DIR, 'text_encoder_2', 'model.fp16.safetensors'),
   path.join(SDXL_DIR, 'vae', 'diffusion_pytorch_model.fp16.safetensors'),
@@ -196,7 +197,10 @@ export function apply(ctx, rawConfig = {}) {
     const posix = path.join(__dirname, 'runtime', 'venv', 'lib', 'python3.10', 'site-packages', 'torch', '__init__.py');
     return existsFile(win) || existsFile(posix);
   };
-  const sdxlReady = () => SDXL_WEIGHTS.every(existsModel) && existsFile(path.join(SDXL_DIR, 'model_index.json'));
+  const sdxlReady = () =>
+    (existsModel(SDXL_UNET_INT8) || existsModel(SDXL_UNET_FP16)) &&
+    SDXL_SHARED_WEIGHTS.every(existsModel) &&
+    existsFile(path.join(SDXL_DIR, 'model_index.json'));
 
   async function ensureDir(dir) {
     await fsp.mkdir(dir, { recursive: true });
@@ -413,7 +417,12 @@ export function apply(ctx, rawConfig = {}) {
     try {
       child = spawn(python, args, {
         cwd: __dirname,
-        env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+        env: {
+          ...process.env,
+          PYTHONUTF8: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONDONTWRITEBYTECODE: '1',
+        },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -547,7 +556,7 @@ export function apply(ctx, rawConfig = {}) {
     if (pathname === ROUTE_PREFIX || pathname === `${ROUTE_PREFIX}/`) {
       return sendJson(res, 200, {
         name: '景深壁纸',
-        version: 2,
+        version: '2.1.0',
         api: `${ROUTE_PREFIX}/api`,
         capabilities: { generative: sdxlReady() && torchReady(), anime: existsModel(ANIME_MATTE_MODEL) || existsModel(HR_MODEL) },
       });
@@ -562,9 +571,11 @@ export function apply(ctx, rawConfig = {}) {
           fast: existsModel(FAST_MODEL),
           inpaint: existsModel(LAMA_MODEL),
           sdxl: sdxlReady(),
+          sdxlUnetInt8: existsModel(SDXL_UNET_INT8),
+          sdxlUnetFp16: existsModel(SDXL_UNET_FP16),
           animeMatte: existsModel(ANIME_MATTE_MODEL),
-          classifier: existsModel(ANIME_CLASSIFIER),
-          esrgan: existsModel(ESRGAN_MODEL),
+          classifier: existsFile(ANIME_CLASSIFIER),
+          esrgan: existsFile(ESRGAN_MODEL),
         },
         capabilities: {
           generative: sdxlReady() && torchReady(),
@@ -697,7 +708,7 @@ export function apply(ctx, rawConfig = {}) {
     const tool = {
       name: 'depth_wallpaper',
       description:
-        '景深壁纸 2.0：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景先用 LaMa 补出与周围色调一致的结构与色块，再由 SDXL Inpainting 依据可见背景生成清晰、连贯的海面、天空、山林、街道等纹理，融合后由 Real-ESRGAN 提升细节并保持原图分辨率；遮罩外背景像素与人物层 RGB 保持原样。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 4–8 分钟，fast 档约 2–4 分钟。',
+        '景深壁纸 2.1：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟，fast 档约 2.5–4 分钟。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -710,7 +721,7 @@ export function apply(ctx, rawConfig = {}) {
           quality: {
             type: 'string',
             enum: ['high', 'fast'],
-            description: 'high（默认）：高清抠图 + SDXL 28 步重建 + Real-ESRGAN 细节，约 4–8 分钟；fast：较低生成分辨率与 16 步，约 2–4 分钟。',
+            description: 'high（默认）：高清抠图 + SDXL 3MP/28 步重建 + Real-ESRGAN ×2，约 5–8 分钟；fast：SDXL 2.5MP/16 步重建 + Real-ESRGAN ×2，约 2.5–4 分钟。',
           },
           subject: {
             type: 'string',
@@ -759,7 +770,7 @@ export function apply(ctx, rawConfig = {}) {
         render(_args, value) {
           const lines = [
             `已生成景深壁纸两层图（${value.width}×${value.height}，${QUALITY_LABEL[value.quality] || value.quality || '高清'}档）。`,
-            `人物类型：${value.subject === 'anime' ? '二次元插画' : '真人照片'}${value.subjectInfo?.source === 'classifier' ? '（自动识别）' : ''}；背景引擎：${value.backgroundEngine === 'generative' ? `LaMa 结构 + SDXL 纹理 + ${value.upscaler || 'Real-ESRGAN'}` : value.backgroundEngine === 'conservative' ? 'LaMa 大遮挡保守补全（填写背景描述后可重试 2.0 细节重建）' : 'LaMa 兼容模式'}。`,
+            `人物类型：${value.subject === 'anime' ? '二次元插画' : '真人照片'}${value.subjectInfo?.source === 'classifier' ? '（自动识别）' : ''}；背景引擎：${value.backgroundEngine === 'generative' ? `${value.inpaintModel || 'SDXL Inpainting'} + ${value.upscaler || 'Real-ESRGAN ×2'}` : 'LaMa 兼容模式'}。`,
             `人物层（透明背景，RGBA PNG）：${value.foreground}`,
             `场景层（完整背景，RGB PNG）：${value.background}`,
             `两层压缩包（含使用说明）：${value.zip}`,

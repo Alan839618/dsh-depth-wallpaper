@@ -1,81 +1,135 @@
-# 验证记录 · 景深壁纸 2.0
+# 验证记录 · 景深壁纸 2.1
 
-本文件记录 2.0 在开发机上的实际验证结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
 
 ## 测试环境
 
 - Windows 11，AMD Ryzen 9 8940HX，16 GB RAM，NVIDIA GeForce RTX 5060 Laptop GPU 8 GB
-- Python 3.10，PyTorch 2.7.1+cu128，diffusers 0.41.0，transformers 5.20.2，onnxruntime-gpu 1.23.2
+- Python 3.10，PyTorch 2.7.1+cu128，diffusers 0.41.0，transformers 5.20.2，onnxruntime-gpu 1.23.2，optimum-quanto 0.2.7
 - DSH Desktop 0.3.0-rc.4（profile `desktop`）
-- 模型：`setup_runtime.ps1` 下载的 SDXL Inpainting 0.1 fp16、BiRefNet HR Matting / Portrait、ISNet Anime、anime_real_cls MobileNetV3、Real-ESRGAN ×2、LaMa dynamic
+- 运行时：SDXL Inpainting 0.1（int8 UNet，由本机 `scripts/quantize_sdxl.py` 从 fp16 量化）、BiRefNet HR Matting / Portrait、ISNet Anime、anime_real_cls MobileNetV3、Real-ESRGAN ×2、LaMa dynamic（仅作回退，生成式主路径不调用）
+- 清理后的运行时：`runtime/venv` 5379 MB + `runtime/models` 5391 MB = **10.52 GB**（2.0 为 16.37 GB）；`runtime/models/sdxl-inpaint/unet` fp16 副本已删除，只保留 `unet-int8`（2453 MiB）
 
 ## 测试样图
 
-- **真人**：Pexels `cand_real_8908748`（白裙女子站在海滩，2400×3595，Pexels License；作者 Leeloo The First）。预览图 `docs/preview.png` 包含此图。
-- **二次元**：Safebooru 公开同人图（绫波丽 / 朝霜，`rating: general`），**仅用于本地评测，不在仓库中再分发**。它们只用来验证蒙版、背景重建与动漫风格；公开仓库不含这些图片或衍生输出。
+- **真人**：Pexels `cand_real_8908748`（白裙女子站在海滩，2400×3595，Pexels License；作者 Leeloo The First）。`docs/preview.png` 使用此图。
+- **二次元**：Safebooru 公开同人图（绫波丽 / 朝霜，`rating: general`），**仅用于本地评测，不在仓库中再分发**。只用来验证蒙版、背景重建与动漫风格；公开仓库不含这些图片或衍生输出。
 
-## 实际工具调用（`depth_wallpaper`）
+## 2.1 实际流水线运行
 
-| 样图 / 档位 | 输出尺寸 | 总用时 | 人物类型 | 背景引擎 | 关键耗时 |
-| --- | --- | --- | --- | --- | --- |
-| 真人海景 · 高清 | 2400×3595 | **4 分 13 秒**（253.0 s） | 真人（自动识别，anime 概率 0.0165） | LaMa 结构 + SDXL 纹理 + Real-ESRGAN ×2 | 抠图 109.4 s；LaMa 48.6 s；SDXL 加载 10.0 s + 生成 46.5 s；ESRGAN 28.9 s |
-| 二次元海边 · 快速 + 背景描述 | 4096×2932 | **1 分 37 秒**（96.6 s） | 二次元（手动指定 `subject=anime`；分类器对该图也给 0.987） | LaMa 结构 + SDXL 纹理 + Lanczos | 抠图 1.0 s；LaMa 49.8 s；SDXL 加载 9.7 s + 生成 26.5 s；Lanczos 0.4 s |
-| 二次元海边 · 高清 + 背景描述 | 4096×2932 | **4 分 05 秒**（244.8 s） | 二次元（手动指定） | LaMa 结构 + SDXL 纹理 + Real-ESRGAN ×2 | 抠图 104.0 s（BiRefNet HR + ISNet 过滤）；LaMa 47.8 s；SDXL 加载 9.9 s + 生成 42.9 s；ESRGAN 27.4 s |
-| 真人海景 · 快速（HTTP API 端到端） | 2400×3595 | **约 2 分 09 秒**（129 s，含上传 / 轮询开销） | 真人（自动识别） | LaMa 结构 + SDXL 纹理 + Lanczos | 此轮使用 `subject=auto&prompt=海边、蓝天、海浪`；接口步骤见下方“接口与界面验证” |
+| 样图 / 档位 | 输出尺寸 | 生成尺寸 → ESRGAN 后 | 背景耗时 | 总用时 | int8 峰值显存 |
+| --- | --- | --- | --- | ---: | ---: |
+| 真人海景 · 高清（auto → real） | 2400×3595 | 1408×2112（2.97MP）→ 2816×4224（11.9MP）→ 缩回 2400×3595 | 178.7 s | **4 分 44 秒**（283.5 s） | 3611 MB |
+| 二次元海边 · 高清（manual anime，带背景描述） | 4096×2932 | 2048×1472（3.01MP）→ 4096×2944（12.06MP）→ 缩回 4096×2932 | 184.5 s | **4 分 58 秒**（298.4 s） | 3625 MB |
+| 真人海景 · 快速（HTTP API 端到端，带背景描述） | 2400×3595 | 1280×1920（2.46MP）→ 2560×3840（9.83MP）→ 缩回 2400×3595 | 118.5 s | **2 分 41 秒**（161 s，含上传 / 轮询） | 3451 MB |
 
-第 2 个二次元样图的背景描述：`蓝天、白云、海平线、平静的海面`，映射后的用户提示词为 `sea horizon, ocean surface, blue sky, white clouds`。
+二次元样图的背景描述：`蓝天、白云、海平线、平静的海面`，映射后的用户提示词为 `sea horizon, ocean surface, blue sky, white clouds`。
+
+### 分阶段耗时（毫秒，来自 `meta.json`）
+
+| 阶段 | 真人高清 | 二次元高清 | 真人快速（API） |
+| --- | ---: | ---: | ---: |
+| 人物蒙版 `matteMs` | 96,903 | 102,097 | 27,862 |
+| 干净引导 `guideMs` | 680 | 640 | 576 |
+| SDXL 加载 `sdxlLoadMs` | 11,138 | 11,468 | 约 11,000 |
+| SDXL 生成 `sdxlGenMs` | 105,472 | 107,330 | 63,376 |
+| Real-ESRGAN ×2 `upscaleMs` | 59,323 | 60,893 | 46,234 |
+| 调和色调协调 `harmonizeMs` | 2,005 | 2,029 | 1,746 |
+| 背景合计 `inpaintMs` | 178,675 | 184,539 | 118,506 |
+| 总用时 `totalMs` | 283,467 | 298,369 | 157,959 |
+
+> 真人高清的 `meta.json` 记录 `featherPx=33`（0.55×半径的中间参数）；最终代码把公式调到 0.72×半径、上限 48px，对该图为 43.2px。二次元高清最终重跑与快速档 HTTP 实测均已使用最终代码（`featherPx=48`）。已用同一张确定性生成图做羽化扫描（21 / 33 / 43 / 48 / 58px），43–48px 时 1:1 边界过渡最自然。
 
 ### 输出校验
 
-对最终三组输出（真人高清、二次元快速、二次元高清）独立重算：
+对最终三组输出独立重算：
 
 | 检查项 | 结果 |
 | --- | --- |
 | 人物层 / 场景层 / 输入尺寸一致 | 通过 |
 | 人物层 RGBA、场景层 RGB | 通过 |
 | alpha 最小值 / 最大值 | 0 / 255 |
-| 人物层 RGB 与输入（EXIF 校正后）最大通道差 | **0** |
-| 遮罩外像素数 & 与原图最大通道差 | 真人高清：6,760,780 / **0**；二次元快速：5,494,742 / **0**；二次元高清：5,776,964 / **0** |
-| 遮罩覆盖率（meta 与重算） | 真人高清 21.641%；二次元快速 54.247%；二次元高清 51.897% |
+| 人物层 RGB 与输入（EXIF 校正后）最大通道差 | **0**（全部三组） |
+| 遮罩外像素数 & 与原图最大通道差 | 真人高清：6,760,780 / **0**；二次元高清：5,776,964 / **0**；真人快速：6,569,501 / **0** |
+| 遮罩覆盖率（meta 与重算） | 真人高清 21.641%；二次元高清 51.897%；真人快速 23.858% |
 | `layers.zip` CRC / 成员 | `testzip=None`；`foreground.png`、`background.png`、`使用说明.txt` |
-| 大遮挡保守模式 | 绫波丽、快速档、无背景描述（遮罩 54.25%）→ `backgroundEngine=conservative`、`warnings` 有提示；只跑 LaMa，输出干净平滑的蓝天 / 海面，无伪影 |
+| `meta.json` 版本 / 精度 | `version=2.1.0`，`inpaintPrecision=int8`，`upscaler` 含 Real-ESRGAN ×2（CUDA） |
 
-> 真人高清主图的边缘 / 梯度强度与同图 LaMa 兼容模式接近；2.0 的差异主要是**补全区域的纹理结构与色块连续性**（没有明显的平滑蓝块或人形色块），并非简单把整体锐度数值提高。视觉检查以 `docs/preview.png` 和 100% 裁剪为准。
+## 清晰度与伪影修复
 
-## 视觉检查记录
+### 根因与修复
 
-- **真人海景高清**：预览与 100% 裁剪中，人物背后的天空、海平线、青绿海浪、白浪带和沙滩连续；没有明显人形色块或发丝残影。宽羽化（σ=15 px）后遮罩边界轻微色差消失。
-- **二次元快速 + 背景描述**：发丝、衣摆、抬起的手臂抠出；背景补出蓝天、积云、海平线与平静海面，无明显阴影 / 伪影。
-- **二次元高清 + 背景描述**：整体可用，但天空出现较淡的雾状痕迹；记录为“大遮挡二次元建议优先快速档并检查结果”的限制。
-- **朝霜（二次元海边，研究阶段快速档）**：海面、天空、花丛重建正常；角色手持的细长道具未被蒙版覆盖，残留在背景中并被连接成线——作为“细长道具”限制的记录，不作为推荐示例。
+1. **生成像素不足**：2.0 高清只有约 1.05MP、快速 0.80MP，却要放大到 2400×3595 / 4096×2932。2.1 高清约 3MP、快速约 2.5MP，再用 Real-ESRGAN ×2（4 倍像素），12MP 以内图片达到原生级细节。
+2. **初始 latent 残留人影**：2.0 把原图直接作为 SDXL `image`、`strength=0.99`；在 28 步下实际从 timestep 1 开始，约 6.8% 的原图 latent 被保留。动漫图因此出现与人物完全同姿态的深蓝暗影，真人 3MP 甚至被补成另一个人。2.1 改为行插值的干净低频引导（不含人物），彻底消除了人形轮廓；同时 `strength=1.0` 纯噪声在 2.5MP 上实测会生成棕灰色脏天空，因此保留 `strength=0.99` + 干净引导。
+3. **LaMa 全低频替换**：2.0 的 `SDXL + (G(LaMa)-G(SDXL))` 让 SDXL 只保留高频，所有 12–48px 的结构交给低分辨率 LaMa，造成动漫灰黑竖条、真人海浪中尺度被抹平。2.1 删除该融合，由 SDXL 主导整块生成；LaMa 只在 classic / 回退路径使用。
+4. **色差 / 接缝**：去掉 LaMa 后，生成天空整体比原图偏亮，若只做边界窄带校正会留下人形明暗轮廓。2.1 在 512px 上以边界色差为 Dirichlet 条件求解 Laplace 方程，把低频色差平滑外推到洞内，再加回生成图；只调整曝光 / 色温 / 渐变，不替换细节。合成权重用距离场 `smoothstep`，边界严格为 0（2.0 在边界从 0 跳到约 0.59）。
+5. **VAE tiling / slicing 实际未生效**：diffusers 0.41 的 API 在 `pipe.vae` 上，2.0 调用的 `pipe.enable_vae_tiling()` 被静默跳过。2.1 已修复；关闭 tiling 在 2.5MP 上实测反而慢约 20%，且 reserved 显存更高，故保留 tiling。
+
+### 客观指标（最终原图 1:1 像素）
+
+| 指标 | 2.0 真人高清 | 2.1 真人高清 | 2.0 二次元高清 | 2.1 二次元高清 |
+| --- | ---: | ---: | ---: | ---: |
+| 遮罩核心区 Laplacian 方差 | 10.98 | **31.56**（2.87×） | 2.28 | **12.76**（5.60×） |
+| 边界 1–12px 环带 RGB 平均差 | 0.68 | **0.10** | 0.33 | **0.24** |
+| 1:1 目检 | 水面 / 天空整体发糊，动漫有明显灰黑涂抹与暗影 | 海浪、沙滩颗粒、云层清晰；无人形暗影 | 灰黑竖条 / 白色漩涡 | 干净天空、地平线连续、云层清晰；无灰黑竖条 |
+
+- 二次元 2.1 的合成边界环带色差经调和插值后目检无明显色阶；核心区中尺度能量高于可见天空，是因为生成区包含清晰云朵（真实结构），不再用“越平越好”的阈值判断。
+- 由于生成区通常比可见原图更锐，最终羽化宽度取外扩半径的 72%（上限 48px）；用同一张 2.0/2.1 确定性生成图做 21→58px 扫描，43–48px 时 1:1 边界最自然。
+- 100% 目检区域：真人中央海水、海平线、白浪带、沙滩颗粒、右臂 / 裙摆边界；动漫中央天空、云底、海平线、海面。公开预览只使用 Pexels 真人样图。
+
+### int8 与 fp16 对照（固定 seed，2.5MP 动漫，LaMa-init 阶段测试）
+
+| 指标 | fp16 UNet | int8 UNet |
+| --- | ---: | ---: |
+| 生成耗时 | 88.1 s | 90.8 s（+3.1%） |
+| UNet 磁盘 | 4897 MiB | **2453 MiB** |
+| 峰值分配显存 | 5939 MB | **3463 MB** |
+| 输出差异 | — | 平均绝对差 0.75/255，最大 28，PSNR **47.87 dB** |
+
+另在 3MP 正式流水线中实测 int8 峰值显存 3611–3625 MB；2.0 fp16 在 2.5MP 时峰值约 5.9 GB。肉眼对比相同 seed 的 fp16 / int8 输出几乎一致。
+
+## 体积优化实测
+
+| 步骤 | 2.0 | 2.1 | 说明 |
+| --- | ---: | ---: | --- |
+| `runtime/venv` | 8.72 GB | **约 5.3 GB** | 删除 7 个 `nvidia-*`（2.34 GB）、OpenCV（0.12 GB）、torch 的 `.lib`（836 MB）/ `include`（28 MB）/ `__pycache__`（约 155 MB） |
+| `runtime/models` | 7.65 GB | **约 5.3 GB** | SDXL UNet fp16 4.78 GB → int8 2.40 GB，删除 fp16 副本；其余模型全部保留 |
+| **合计** | **16.37 GB** | **10.52 GB** | −5.85 GB（−35.7%）；插件代码 / 文档 <1 MB |
+
+- 清理后 `torch.testing` 曾因误删导致 `import torch` 失败；已从同版本 torch wheel 恢复并修正 `setup_runtime.ps1`（只删 `.lib` / 头文件，不删 `testing`）。之后 `import torch`、int8 UNet 加载、ONNX Runtime CUDA LaMa 冒烟均通过。
+- `scripts/setup_runtime.ps1` 在本机 2.1 runtime 上完整重跑：exit 0，检测到 int8 已存在后跳过量化、模型全部命中缓存、清理完成并报告 10.52 GB；修复了 Windows PowerShell 5.1 下 `pip uninstall` 的 stderr 警告被当成终止错误的问题。
+- 清理后首次加载 int8 UNet 约 28.5 s（冷盘）；正式运行中在 11.1–11.5 s 记录为 `sdxlLoadMs`（含 3MP 流水线加载）。
+- 不在仓库内：`runtime/`、测试图片、输出目录；运行时由 `setup_runtime.ps1` 下载并本地量化。
 
 ## 接口与界面验证
 
-- **HTTP API 端到端**（无浏览器，将插件注册的 handler 挂到本地随机端口）：
-  - `GET /api/health` → 200，`ok=true`、`capabilities.generative=true`、`models.sdxl=true`；
+- **HTTP API 端到端**（`http_api_test_v21.mjs`，将插件 handler 挂到本地随机端口）：
+  - `GET /api/health` → 200，`ok=true`、`capabilities.generative=true`、`models.sdxl=true`、`models.sdxlUnetInt8=true`、`models.sdxlUnetFp16=false`；
   - `POST /api/jobs?filename=api-test.jpg&quality=fast&subject=auto&prompt=海边、蓝天、海浪` → 202；
-  - 轮询至完成（129 s），结果 `version=2.0.0`、`subject=real`、`backgroundEngine=generative`；
-  - `GET /api/jobs` 列表、三个 `asset/*`、`download/zip`、`download/foreground` 均 200，ZIP 头 `PK`；
+  - 轮询至完成（161 s），结果 `version=2.1.0`、`subject=real`、`backgroundEngine=generative`、`inpaintPrecision=int8`、`upscaler=Real-ESRGAN x2（CUDA）`、`guide.method=row-interpolation`、`harmonize.method=harmonic-laplace`；
+  - `GET /api/jobs`、三个 `asset/*`、`download/zip`、`download/foreground` 均 200；ZIP 头 `PK`；
   - 第二个任务 `POST /api/jobs/:id/cancel` → 200 `cancelled=true`，最终任务 404 / cancelled 并清理；
   - **PASSED**。
-- **Host 工具**：`depth_wallpaper` 实际调用返回三层文件路径（见上表），支持 `subject` / `prompt` 参数；重载后仍可用。
-- **Client 非视觉 smoke test**：模块可加载；注册 `conversation.composer.dock`（`depth-wallpaper-entry`）、`shell.overlay`（`depth-wallpaper-dialog`）、`settings.section`（`depth-wallpaper`）与 locale；**PASSED**。
-- **UI 截图级验收**：**未完成**。执行环境禁用了审批弹窗，Computer Use 访问 DSH 窗口的申请超时，因此没有自动截图来验证像素布局、深 / 浅主题对比度和触屏手感。若界面有显示问题，请先刷新页面 / 重开 DSH，并提交截图或 issue。
-
-## 运行测试时可能遇到的现象
-
-- **首次启动很慢**：PyTorch / SDXL 权重需从磁盘加载；SDXL 首次生成也有 CUDA / cuDNN 初始化开销。后续任务同一进程外仍会重新加载（每任务独立 Python 进程）。
-- **快速档在高清人像上仍可能偏柔**：快速档用 Lanczos 放大；需要更清晰的背景请选高清档（Real-ESRGAN ×2）。
-- **大遮挡**：遮罩 > 48% 且无背景描述会跳过 SDXL；这是有意的保守策略，不是 bug。填写背景描述可启用 2.0 细节重建。
-- **重复运行得到同一结果**：SDXL 使用固定 seed（20261219）以保证可复现；当前界面不提供随机种子 / 重抽按钮。
-- **SDXL 阶段失败**：`engine=auto` 时会保留 LaMa 已补好的结构回退；`warnings` 会记录原因。
+- **health 修正回归**：2.0 的 health 用“>50MB”判断 classifier（16MB）与 esrgan（35MB），始终为 false；2.1 改为 `existsFile` 后实测 `classifier=true`、`esrgan=true`。
+- **Client 非视觉 smoke test**：模块可加载；注册 `conversation.composer.dock`、`shell.overlay`、`settings.section` 与 locale；**PASSED**。
+- **Host 工具**：`depth_wallpaper` 注册成功；参数与 2.0 完全兼容（新增无必填项）。2.1 的本轮运行使用与工具相同的 `startJob` / Python 流水线经 HTTP 端到端验证；2.0 阶段已实际调用过 `depth_wallpaper` 工具。
+- **UI 截图级验收**：**未完成**。执行环境禁用了审批，Computer Use 访问 DSH 窗口的申请超时，因此没有自动截图来验证像素布局、深 / 浅主题对比度和触屏手感。若界面有显示问题，请先刷新页面 / 重开 DSH，并提交截图或 issue。
 
 ## 复现方式
 
-1. 按 `README.md` 安装并完成 `scripts/setup_runtime.ps1`。
+1. 按 `README.md` 安装并完成 `scripts/setup_runtime.ps1`；确认 `runtime/models/sdxl-inpaint/unet-int8/diffusion_pytorch_model.safetensors` 存在，`unet/` 已删除。
 2. 用任意含人物的照片 / 二次元插画：
    ```powershell
    dsh-depth-wallpaper  # 在 DSH 中使用入口，或
    depth_wallpaper(image="D:\你的图片.jpg", quality="high")
    ```
-3. 检查 `meta.json` 中的 `foregroundRgbMaxDiff`、`backgroundOutsideMaxDiff`、`outsidePixelsUnchanged`，或自行用 alpha 重算遮罩外像素差异。
+3. 检查 `meta.json` 中的 `version`、`inpaintPrecision`、`inpaintSize`、`upscaler`、`guide`、`harmonize`、`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0` 与 `outsidePixelsUnchanged`。
+4. 重新运行 2.1 的测试脚本（本机研究目录，不在仓库内）：`http_api_test_v21.mjs`、`client_smoke.cjs`；语法检查：`node --check index.js client.js`、`python -m py_compile scripts/pipeline.py scripts/quantize_sdxl.py scripts/download_parallel.py scripts/fetch_sdxl.py`。
+
+## 已知限制
+
+- 背景始终是生成式推断，不是真实找回；2.1 显著提高了清晰度并去除了 2.0 的主要伪影，但不能保证每个场景都“像原图”。
+- 2.1 的 12MP 原生级细节覆盖上限约 12MP；更大的图会先得到约 10–12MP 细节再放大。
+- 二次元使用通用 SDXL Inpainting 0.1，不是动漫专用模型；可能生成与手绘笔触不同的云 / 浪，但已无 2.0 的灰黑竖条和人形暗影。
+- 8 GB 显存是本机实测最低档；更小显存或 16 GB RAM 以下未验证。CPU-only 仅支持 LaMa 兼容模式。
+- 未做自动 UI 截图验收；请结合 `docs/preview.png`、100% 裁剪与实际界面检查。

@@ -38,8 +38,8 @@
 
 ### SDXL Inpainting 0.1
 
-- 目录：`runtime/models/sdxl-inpaint/`（diffusers 格式，fp16 权重：UNet 4,897.3 MiB、文本编码器 234.7 + 1,325.0 MiB、VAE 159.6 MiB，合计约 6.46 GiB）
-- 用途：2.0 生成式背景重建的核心。先用 LaMa 得到与周围背景色调一致的低频结构/色块，再用本模型依据可见背景生成清晰的高频纹理与场景细节（海面浪花、天空、海岸线、山林、街道等）；高频与 LaMa 低频融合后再合成
+- 目录：`runtime/models/sdxl-inpaint/`（diffusers 格式）。文本编码器 234.7 + 1,325.0 MiB、VAE 159.6 MiB；UNet 原始 fp16 为 4,897.3 MiB（2.0 合计约 6.46 GiB）。2.1 默认由本机 `scripts/quantize_sdxl.py` 用 optimum-quanto 对原权重做 int8 weight-only 量化，生成 `unet-int8/`（约 2.45GB），不改变上游许可；`-NoQuantize` 时保留 fp16。
+- 用途：2.1 生成式背景重建的核心。以人物周围可见背景行插值得到的干净低频图为弱初始信号，在约 3MP（高清）/ 2.5MP（快速）直接生成清晰、连贯的场景细节（海面浪花、天空、海岸线、山林、街道等）；不再由 LaMa 替换整块低频。
 - 上游：`diffusers/stable-diffusion-xl-1.0-inpainting-0.1`（基于 Stability AI SDXL 1.0；CreativeML Open RAIL++-M）— <https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1>
 - 本插件实际下载镜像：ModelScope `AI-ModelScope/stable-diffusion-xl-1.0-inpainting-0.1`（仅 fp16 权重与配置）
 - 使用限制：OpenRAIL++-M 允许研究与商业使用，但附有使用限制条款（不得用于违法、伤害、误导等用途）；再分发时须保留许可文本。本插件只做背景补全，不上传或训练数据。
@@ -47,7 +47,7 @@
 ### Real-ESRGAN x2（FP16 ONNX）
 
 - 文件：`runtime/models/real_esrgan_x2_fp16.onnx`（36,146,329 字节）
-- 用途：高清档把融合后的生成背景提升约 2 倍细节，再缩放到原图分辨率；只在遮罩内参与最终合成
+- 用途：2.1 高清档与快速档都把生成背景提升 2 倍细节（约 4 倍像素，例如 3MP → 约 12MP），再缩放到精确的原图分辨率；只在遮罩内参与最终合成。优先在 CUDA 上推理，失败回退 CPU
 - 上游算法/权重：xinntao/Real-ESRGAN（BSD-3-Clause）— <https://github.com/xinntao/Real-ESRGAN>
 - 本插件实际下载的 ONNX 转换：FaceFusion `models-3.0.0` 的 `real_esrgan_x2_fp16.onnx` — <https://huggingface.co/facefusion/models-3.0.0>
 - 预处理：RGB、0–1 float32、NCHW 动态输入；输出 2× 尺寸 RGB 0–1。
@@ -55,10 +55,10 @@
 ### LaMa / big-lama 动态输入 ONNX
 
 - 文件：`runtime/models/biglama_dynamic.onnx`
-- 用途：
-  1. 2.0 生成式流程的结构与色调锚点（低频）：先补出与周围背景一致的色块、地平线与明暗带；
-  2. 兼容模式（无 CUDA / SDXL 不可用 / 用户选择 classic）下的完整背景补全；
-  3. 生成式 SDXL 阶段失败时的自动回退回退结果。
+- 用途（2.1）：
+  1. 兼容模式（无 CUDA / SDXL 不可用 / 用户选择 classic）下的完整背景补全；
+  2. 生成式 SDXL 阶段失败时的自动回退结果；
+  3. 2.1 生成式主路径不再调用 LaMa（低频引导改为轻量的行插值，色调协调改为 Laplace 调和插值）。
 - 原始项目：advimman/lama（Apache-2.0）— <https://github.com/advimman/lama>
 - 动态 FP16 ONNX 来源：Wszelkiebro/reliquary-biglama-inpainting（Apache-2.0）— <https://huggingface.co/Wszelkiebro/reliquary-biglama-inpainting>
 - 上游导数仓库：vagenralexx/lama-onnx-fp16-dyn — <https://github.com/vagenralexx/lama-onnx-fp16-dyn>
@@ -72,11 +72,12 @@
 
 - `torch 2.7.1+cu128`（BSD-3-Clause）— PyTorch，CUDA 12.8 wheel，用于 RTX 50 系 / Blackwell；由 `download.pytorch.org` 官方 wheel 安装
 - `diffusers 0.41.0`、`transformers 5.20.2`、`accelerate 1.15.0`、`safetensors`、`tokenizers`、`huggingface_hub`（Apache-2.0）
-- `onnxruntime-gpu 1.23.2`（MIT）及依赖；以及 NVIDIA CUDA / cuDNN 运行库（NVIDIA 许可）
-- `Pillow`、`NumPy`、`SciPy`（BSD 系许可）、`opencv-python-headless`（Apache-2.0 / MIT）
+- `optimum-quanto 0.2.7`（Apache-2.0）— 仅用于把 SDXL UNet 转为 int8 weight-only，以及加载量化权重
+- `onnxruntime-gpu 1.23.2`（MIT）及依赖；2.1 复用 PyTorch 自带的 CUDA 12.8 / cuDNN 9.x 运行库（NVIDIA 许可），不再安装重复的 `nvidia-*` pip 包
+- `Pillow`、`NumPy`、`SciPy`（BSD 系许可）；2.1 起不再安装未使用的 OpenCV
 - `sentencepiece`、`protobuf` 等传递依赖（各自许可）
 
-没有 NVIDIA 显卡时，`scripts/setup_runtime.ps1 -CpuOnly` 只安装 CPU 版 `onnxruntime` 与基础依赖；2.0 生成式背景不可用时自动回退到 LaMa 兼容模式。
+没有 NVIDIA 显卡时，`scripts/setup_runtime.ps1 -CpuOnly` 只安装 CPU 版 `onnxruntime` 与基础依赖；生成式背景不可用时自动回退到 LaMa 兼容模式。
 
 ## 测试图片
 

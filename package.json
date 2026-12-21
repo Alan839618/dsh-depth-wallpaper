@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-depth-wallpaper",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "景深壁纸 2.0：把真人照片或二次元插画拆成透明人物层 + 生成式重建的清晰背景场景层，本地离线 AI 推理。",
+  "description": "景深壁纸 2.1：把真人照片或二次元插画拆成透明人物层 + 高分辨率重建的清晰背景场景层，本地离线 AI 推理。",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -17,6 +17,7 @@
     "scripts/setup_runtime.ps1",
     "scripts/download_parallel.py",
     "scripts/fetch_sdxl.py",
+    "scripts/quantize_sdxl.py",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
