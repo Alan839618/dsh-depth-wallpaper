@@ -1,4 +1,4 @@
-# 第三方组件与模型许可（2.0）
+# 第三方组件与模型许可（2.2）
 
 本插件的 Host / Client 代码采用 MIT 许可（见插件根目录的 `LICENSE`）。`runtime/` 中随附的 Python 包与模型保留它们各自的许可证；下面列出直接使用的模型及其来源，供再分发时核对。
 
@@ -43,6 +43,14 @@
 - 上游：`diffusers/stable-diffusion-xl-1.0-inpainting-0.1`（基于 Stability AI SDXL 1.0；CreativeML Open RAIL++-M）— <https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1>
 - 本插件实际下载镜像：ModelScope `AI-ModelScope/stable-diffusion-xl-1.0-inpainting-0.1`（仅 fp16 权重与配置）
 - 使用限制：OpenRAIL++-M 允许研究与商业使用，但附有使用限制条款（不得用于违法、伤害、误导等用途）；再分发时须保留许可文本。本插件只做背景补全，不上传或训练数据。
+
+### WD ViT Tagger v3（448×448，2.2 新增）
+
+- 文件：`runtime/models/wd-vit-tagger-v3.onnx`（378,536,310 字节）与 `runtime/models/wd-vit-tagger-v3.tags.csv`（标签表）
+- 用途（2.2）：二次元图未填写背景描述时，对「原图 + 人物涂灰图」打标，只保留场景白名单标签（樱花、树枝、窗、沙发、东方建筑、花瓣…）作为 SDXL 背景提示词；模型缺失时静默跳过，退回 2.1 通用动漫提示词，不影响出图
+- 上游：SmilingWolf/wd-vit-tagger-v3（Apache-2.0）— <https://huggingface.co/SmilingWolf/wd-vit-tagger-v3>
+- 本插件实际下载：`https://hf-mirror.com/SmilingWolf/wd-vit-tagger-v3/resolve/main/model.onnx` 与同目录 `selected_tags.csv`
+- 预处理：白底补成正方形 → BICUBIC 缩到 448 → RGB 转 BGR，0–1 float32；输出 10,861 个标签的 sigmoid 概率。仅在本机推理，不上传图片。
 
 ### Real-ESRGAN x2（FP16 ONNX）
 

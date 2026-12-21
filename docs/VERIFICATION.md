@@ -1,14 +1,50 @@
-# 验证记录 · 景深壁纸 2.1
+# 验证记录 · 景深壁纸 2.2
 
-本文件记录 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+
+## 2.2 实测：二次元轮廓精修 + 场景逻辑背景
+
+**样图**：用户提供的二次元插画（1280×2560 竖图，**仅本机评测，不随仓库分发**）；`quality=high`、`subject=anime`、**未填写背景描述**，从原图端到端跑 v2.2 自动流程（未使用 `--alpha-file`）。
+输出目录：`景深壁纸输出/20261221-184500-v22/`。基线：同一张图的 2.1 自动结果 `20261221-164536-6495ff`；上一轮手工局部重抠的 `20261221-175900-hairfix` 仅作参考。
+
+### 人物蒙版（alpha > 0.5 像素数）
+
+| 指标 | 2.1 自动 | 手工 hairfix（参考） | **2.2 自动精修** |
+| --- | ---: | ---: | ---: |
+| 人物覆盖率 | 21.11% | 23.91% | **33.22%** |
+| 头发区（x 820–1280, y 430–1360） | 72,059 | 156,291 | **263,545** |
+| 右上大袖摆（1080–1280, 420–1000） | 0 | 1,147 | **33,740** |
+| 右侧下部衣物（900–1280, 1300–2000） | 0 | 32,213 | **43,213** |
+| 底部拖地裙摆（0–500, 2000–2560） | 33,573 | 33,573 | **36,750** |
+
+- **触发**：ISNet 主体 42.87% ÷ BiRefNet 21.11% = **2.031×**（阈值 1.30），漏识区域 22.33%（阈值 0.6%）→ 自动触发。
+- **自动裁剪框**：hair `(499,382)-(1280,1163)`、sleeve `(640,1019)-(1280,1659)`；等比 letterbox 2048（1280×2560 → 1024×2048）；距离门控 `D=90px`（0.07×短边）；清理附加区 10.91%。
+- **耗时**：基础抠图 105.06 s + 自动精修 **335.3 s**（3 次 2048² BiRefNet：发丝裁剪、袖摆裁剪、等比整图）+ ISNet ≈ 0.9 s ⇒ `matteMs` **440,357**（基础 105,057 + 精修 335,300；日志里 `animeRefine.seconds=335.3`）。
+- **与手工版对比**：头发区 156,291 → 263,545（+68.7%），右上袖摆 1,147 → 33,740；不再依赖手工坐标。
+- **残留（如实）**：左臂旁带入一条棕色枝干（~1 处）；右袖最上沿 / 右下轻纱仍有少量未进前景；背景侧仍能看到白纱、青色裙摆残片被延展。自动精修按面积 + 距离门控，不能完全区分「贴身衣服」与「贴身的树 / 家具」。
+
+### 背景逻辑
+
+- `backgroundPromptSource=auto-scene`，`scene.available=true`（WD ViT Tagger v3，阈值 0.24）。标签（概率）：flower .736、petals .669、branch .659、cherry blossoms .636、tree .609、indoors .483、umbrella .463、window .371、falling petals .354、east asian architecture .326、couch .311、leaf .280、white flower .264、pink flower .263。
+- `maskSource=person-alpha+scene-cleanup`：人物 alpha 33.22% + 清理附加区 10.91% + 32px 膨胀 → `maskCoverage=51.36%`；遮罩外 1,593,962 像素与原图最大差 **0**。
+- 结果：2.1 在头发/裙摆漏抠后把背景续成大片青绿色布料；2.2 变成连续的绿色沙发、木格窗、花瓣与樱枝（对比图 `preview_v22_compare.jpg`）。
+- 试错记录：早期只用场景标签提示词（mask = 人物 alpha 不扩展）时 SDXL 曾在背景里画出人物 / 手臂；加入 `scenery, no humans` 正向词 + 人物/衣料负面词 + 背景清理区扩展后，人物基本消失，但仍有白纱、裙摆残片延续。说明仅靠负面词不能完全压住，仍需更完整的蒙版。
+- **耗时**（meta）：`matteMs` 440,357；`guideMs` 221；SDXL 加载 10,798 + 生成 61,064（896×1792，28 步，int8，`sdxlPeakVramMb` 3,193）；ESRGAN 39,767；`harmonizeMs` 2,648；`inpaintMs` 114,498；`totalMs` **563,730 ≈ 9 分 24 秒**（2.1 同图约 5 分钟量级）。
+- **输出校验**：1280×2560；foreground RGBA / background RGB / alpha L；alpha 0..255；`foregroundRgbMaxDiff=0`；`backgroundOutsideMaxDiff=0`；`layers.zip` `testzip=None`，成员 `foreground.png`、`background.png`、`使用说明.txt`，ZIP 内文件与输出文件字节一致。
+
+### 非触发样本（回归）
+
+- 2.1 的 4096×2932 二次元海景样图（`20261219-170955-6cbccb`）：ISNet 覆盖 0.4120 vs BiRefNet alpha 0.4106 → ratio **1.003**、漏识 0.04% ⇒ **不触发**自动精修，抠图与 2.1 相同；该样图填写了背景描述，`promptSource=user`，场景标签不会覆盖用户描述。
+- 真人流程未改动；`--no-anime-refine` / `--no-scene-tags` 可强制退回 2.1 行为（便于对比）。
+- 场景识别模型缺失时 `detect_scene_tags` 静默跳过（`scene.available=false`），退回 2.1 的通用动漫提示词，不影响出图。
 
 ## 测试环境
 
 - Windows 11，AMD Ryzen 9 8940HX，16 GB RAM，NVIDIA GeForce RTX 5060 Laptop GPU 8 GB
 - Python 3.10，PyTorch 2.7.1+cu128，diffusers 0.41.0，transformers 5.20.2，onnxruntime-gpu 1.23.2，optimum-quanto 0.2.7
 - DSH Desktop 0.3.0-rc.4（profile `desktop`）
-- 运行时：SDXL Inpainting 0.1（int8 UNet，由本机 `scripts/quantize_sdxl.py` 从 fp16 量化）、BiRefNet HR Matting / Portrait、ISNet Anime、anime_real_cls MobileNetV3、Real-ESRGAN ×2、LaMa dynamic（仅作回退，生成式主路径不调用）
-- 清理后的运行时：`runtime/venv` 5379 MB + `runtime/models` 5391 MB = **10.52 GB**（2.0 为 16.37 GB）；`runtime/models/sdxl-inpaint/unet` fp16 副本已删除，只保留 `unet-int8`（2453 MiB）
+- 运行时：SDXL Inpainting 0.1（int8 UNet，由本机 `scripts/quantize_sdxl.py` 从 fp16 量化）、BiRefNet HR Matting / Portrait、ISNet Anime、anime_real_cls MobileNetV3、Real-ESRGAN ×2、LaMa dynamic（仅作回退，生成式主路径不调用）；2.2 新增 WD ViT Tagger v3（378,536,310 字节）
+- 清理后的运行时：`runtime/venv` 5379 MB + `runtime/models` 5391 MB = **10.52 GB**（2.0 为 16.37 GB）；`runtime/models/sdxl-inpaint/unet` fp16 副本已删除，只保留 `unet-int8`（2453 MiB）。2.2 加入 WD ViT Tagger v3 后 `runtime/models` 约 5.77 GB，合计约 **10.9 GB**
 
 ## 测试样图
 

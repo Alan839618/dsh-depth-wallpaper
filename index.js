@@ -26,6 +26,8 @@ const LAMA_MODEL = path.join(MODELS_DIR, 'biglama_dynamic.onnx');
 const ANIME_MATTE_MODEL = path.join(MODELS_DIR, 'isnet_anime.onnx');
 const ANIME_CLASSIFIER = path.join(MODELS_DIR, 'anime_real_mobilenet.onnx');
 const ESRGAN_MODEL = path.join(MODELS_DIR, 'real_esrgan_x2_fp16.onnx');
+const WD_TAGGER_MODEL = path.join(MODELS_DIR, 'wd-vit-tagger-v3.onnx');
+const WD_TAGGER_TAGS = path.join(MODELS_DIR, 'wd-vit-tagger-v3.tags.csv');
 const SDXL_DIR = path.join(MODELS_DIR, 'sdxl-inpaint');
 const SDXL_UNET_FP16 = path.join(SDXL_DIR, 'unet', 'diffusion_pytorch_model.fp16.safetensors');
 const SDXL_UNET_INT8 = path.join(SDXL_DIR, 'unet-int8', 'diffusion_pytorch_model.safetensors');
@@ -556,7 +558,7 @@ export function apply(ctx, rawConfig = {}) {
     if (pathname === ROUTE_PREFIX || pathname === `${ROUTE_PREFIX}/`) {
       return sendJson(res, 200, {
         name: '景深壁纸',
-        version: '2.1.0',
+        version: '2.2.0',
         api: `${ROUTE_PREFIX}/api`,
         capabilities: { generative: sdxlReady() && torchReady(), anime: existsModel(ANIME_MATTE_MODEL) || existsModel(HR_MODEL) },
       });
@@ -576,6 +578,7 @@ export function apply(ctx, rawConfig = {}) {
           animeMatte: existsModel(ANIME_MATTE_MODEL),
           classifier: existsFile(ANIME_CLASSIFIER),
           esrgan: existsFile(ESRGAN_MODEL),
+          wdTagger: existsFile(WD_TAGGER_MODEL) && existsFile(WD_TAGGER_TAGS),
         },
         capabilities: {
           generative: sdxlReady() && torchReady(),
@@ -708,7 +711,7 @@ export function apply(ctx, rawConfig = {}) {
     const tool = {
       name: 'depth_wallpaper',
       description:
-        '景深壁纸 2.1：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟，fast 档约 2.5–4 分钟。注意：运行期间内存 / CPU 占用会明显升高（16 GB 内存实测接近占满），GPU 利用率偏低属正常，大图显存可能接近 8 GB；完整运行时约占 10.5 GB 硬盘，历史输出不会自动清理。',
+        '景深壁纸 2.2：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。2.2 二次元增强：检测到明显漏抠时自动做头部/袖摆局部二次抠图 + 等比构图复核，补回长发、大袖摆与裙摆；未填写背景描述时用本地场景识别（樱花、窗、沙发等）约束背景补全，使其更符合原图逻辑。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟（二次元触发自动精修时约 9–11 分钟），fast 档约 2.5–4 分钟。注意：运行期间内存 / CPU 占用会明显升高（16 GB 内存实测接近占满），GPU 利用率偏低属正常，大图显存可能接近 8 GB；完整运行时约占 10.9 GB 硬盘，历史输出不会自动清理。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -721,7 +724,7 @@ export function apply(ctx, rawConfig = {}) {
           quality: {
             type: 'string',
             enum: ['high', 'fast'],
-            description: 'high（默认）：高清抠图 + SDXL 3MP/28 步重建 + Real-ESRGAN ×2，约 5–8 分钟；fast：SDXL 2.5MP/16 步重建 + Real-ESRGAN ×2，约 2.5–4 分钟。',
+            description: 'high（默认）：高清抠图 + SDXL 3MP/28 步重建 + Real-ESRGAN ×2，约 5–8 分钟（二次元触发自动精修时约 9–11 分钟）；fast：SDXL 2.5MP/16 步重建 + Real-ESRGAN ×2，约 2.5–4 分钟。',
           },
           subject: {
             type: 'string',

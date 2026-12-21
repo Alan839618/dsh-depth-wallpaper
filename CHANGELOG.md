@@ -1,8 +1,14 @@
 # Changelog
 
-## 未发布（main）
+## 2.2.0 — 2026-12-21
 
 ### Added
+
+- **二次元自动局部精修（仅高清档、仅在明显漏抠时触发）**：当 ISNet 主体面积 ≥ BiRefNet × 1.30 且漏识区域 ≥ 0.6% 画面时，按人物 bbox 自动裁出「头部/发丝」与「袖摆/上身」两块局部正方形图，用 BiRefNet HR 2048 再抠一次（裁剪边羽化，不留平直切边）；触发条件之外完全走 2.1 流程，真人 / 快速档不受影响。
+- **等比构图复核**：对触发的二次元图再跑一次保持长宽比的 letterbox BiRefNet（长边 2048、短边 edge 填充），补回被 2048² 压扁后漏掉的长发、大袖摆与裙摆；随后用 ISNet / BiRefNet 高置信区做距离门控（≤ 0.07×短边）的并集补充与连通域清理。实测用户 1280×2560 竖图：主体覆盖率 21.11% → 34.97%，头发区域落入人物层的像素由 72,059 增至 156,291（手工版）级别。
+- **场景感知的背景提示词（WD ViT Tagger v3，约 360 MB）**：对「原图 + 人物涂灰图」自动打标，只保留场景白名单里的词（cherry blossoms、petals、branch、tree、window、east asian architecture、couch…）；用户未填写背景描述时作为 SDXL 提示词，并加 `scenery, no humans` 正向词与人物 / 衣料负面词。填写了描述仍以用户描述为准；模型缺失时静默退回 2.1 通用提示词。
+- **背景清理区可略大于人物 alpha**：触发精修时把紧贴人物的高置信“疑似衣物残片”也纳入 SDXL 重画范围（`maskSource=person-alpha+scene-cleanup`），避免 SDXL 把残片当参考、把背景继续补成衣服。
+- **调试开关**：`scripts/pipeline.py` 新增 `--no-anime-refine`、`--no-scene-tags`，便于对比 / 回退 2.1 行为；`meta.json` 新增 `animeRefine`、`scene`、`sceneTags`、`backgroundPromptSource`、`maskSource`。
 
 - **反馈路径**：插件弹窗 / 设置页底部「反馈问题」链接；GitHub Issue Forms（Bug report / Feature request）、Discussions 与 `SECURITY.md` 私密漏洞报告流程。
 - **仓库安全设置**：开启 Dependabot alerts / security updates、CodeQL 默认配置、Private Vulnerability Reporting，并新增 `main` 分支与 release tag 保护规则集（记录见 `docs/VERIFICATION.md`）。
@@ -11,7 +17,16 @@
 
 ### Changed
 
+- **版本与界面文案升至 2.2**：`/api` 根返回 `version: "2.2.0"`；弹窗副标题、介绍、档位耗时（二次元触发精修约 9–11 分钟）、资源提示（完整运行时约 10.9 GB，多约 0.36 GB 场景识别模型）、插件描述与工具说明同步。
+- **`scripts/setup_runtime.ps1`**：新增下载 `wd-vit-tagger-v3.onnx` 与 `wd-vit-tagger-v3.tags.csv`（Apache-2.0）；缺失时场景识别自动跳过，不影响出图。
+- **`scripts/pipeline.py`**：`build_prompts()` 增加可选 `scene_tags` 参数并返回 `promptSource`；`run_sdxl_inpaint()` 增加 `scene_tags` 参数；`meta.version` = `2.2.0`。
 - **插件介绍、弹窗提示与 README 新增「资源占用与注意事项」**：说明高清档抠图阶段的 CPU / 内存峰值、GPU 利用率偏低的原因、SDXL 与 Real-ESRGAN 两个阶段的显存峰值、页面文件与硬盘占用、输出不会自动清理，并给出使用建议；插件管理器描述与 `depth_wallpaper` 工具说明同步补充提示。
+
+### Known limits
+
+- 自动精修对极复杂的轻纱 / 拖地裙摆仍可能留下少量残片或柔边；场景标签只描述可见背景里能识别出的元素，不保证与原图逐像素一致。
+- 触发精修的二次元高清会多跑 3 次 2048² BiRefNet（约多 4–6 分钟），耗时从约 5–8 分钟变为约 9–11 分钟。
+- 逐像素约定不变：人物层 RGB 与原图一致、遮罩外背景像素不变。
 
 ## 2.1.0 — 2026-12-21
 

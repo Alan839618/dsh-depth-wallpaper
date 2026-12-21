@@ -1,7 +1,7 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
-  （重新）准备景深壁纸 2.1 的本机 Python 推理运行时与模型。
+  （重新）准备景深壁纸 2.2 的本机 Python 推理运行时与模型。
 
 .DESCRIPTION
   - 在插件目录下创建 runtime\venv（若不存在）
@@ -11,6 +11,8 @@
   - 默认把 SDXL UNet 量化为 int8（约 4.9 GB -> 2.45 GB，画质几乎无损），
     并删除原 fp16 UNet；加 -NoQuantize 可保留完整 fp16
   - 下载抠图模型 BiRefNet HR / Portrait / ISNet Anime、真人二次元分类器、Real-ESRGAN x2
+  - 2.2 新增：WD ViT Tagger v3（场景识别，约 360 MB），未填写背景描述时用来识别
+    二次元原图里可见的场景元素（樱花、窗、沙发…）；缺失时会自动跳过，不影响出图
   - 复用 PyTorch 自带的 CUDA / cuDNN 库给 ONNX Runtime，不再安装约 2.4 GB 的 nvidia-* 包；
     升级时自动卸载旧的重复副本
   - 清理 torch 的 .lib / 头文件与 __pycache__（约 1 GB，仅构建期使用；保留 torch/testing，
@@ -128,6 +130,13 @@ Get-RemoteFile 'ISNet Anime（二次元人物分割，Apache-2.0）' `
 Get-RemoteFile '二次元 / 真人分类器（MobileNetV3）' `
   "$hf/deepghs/anime_real_cls/resolve/main/mobilenetv3_v1.4_dist/model.onnx" `
   (Join-Path $ModelsDir 'anime_real_mobilenet.onnx') 15MB 6
+Get-RemoteFile 'WD ViT Tagger v3（二次元场景识别，Apache-2.0）' `
+  "$hf/SmilingWolf/wd-vit-tagger-v3/resolve/main/model.onnx" `
+  (Join-Path $ModelsDir 'wd-vit-tagger-v3.onnx') 300MB 4
+$taggerTagsPath = Join-Path $ModelsDir 'wd-vit-tagger-v3.tags.csv'
+if ($ForceModelDownload -or -not (Test-Path -LiteralPath $taggerTagsPath)) {
+  Invoke-WebRequest -Uri "$hf/SmilingWolf/wd-vit-tagger-v3/resolve/main/selected_tags.csv" -OutFile $taggerTagsPath -TimeoutSec 60
+}
 $metaPath = Join-Path $ModelsDir 'anime_real_meta.json'
 if ($ForceModelDownload -or -not (Test-Path -LiteralPath $metaPath)) {
   Invoke-WebRequest -Uri "$hf/deepghs/anime_real_cls/resolve/main/mobilenetv3_v1.4_dist/meta.json" -OutFile $metaPath -TimeoutSec 60

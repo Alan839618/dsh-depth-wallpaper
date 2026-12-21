@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.1 双层图片生成流水线。
+"""景深壁纸 2.2 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -9,7 +9,18 @@
   - alpha.png       matte 诊断用灰度图
   - meta.json       尺寸、耗时、模型、覆盖率、提示词等信息
 
-2.1 背景流程：
+2.2 二次元增强：
+  - 自动局部二次抠图：ISNet 的主体面积明显大于 BiRefNet（>=1.30 倍）时，按人物 bbox
+    自动裁出头部/发丝与袖摆/上身两块局部图，用 BiRefNet HR 2048 再抠一次；再用
+    保持长宽比的 letterbox 构图复核一次，补回被 2048² 压扁后漏掉的长发、大袖摆、
+    裙摆；最后用 ISNet / BiRefNet 的高置信区域做距离门控的并集补充与连通域清理。
+  - 场景感知提示词：WD ViT Tagger v3 读“原图 + 人物涂灰图”，只保留场景类标签
+    （cherry blossoms / window / couch / east asian architecture…）。用户没有填写
+    背景描述时，把这些标签作为 SDXL 提示词，让背景补全遵循原图可见的场景逻辑。
+  - 背景清理区可略大于人物 alpha（把紧贴人物的高置信服饰残片也交给 SDXL 重画），
+    避免 SDXL 把残片当成参考、把背景继续补成衣服。
+
+2.1 背景流程（2.2 沿用）：
   - 干净底色引导：用人物周围可见背景做行插值，得到不含人影的低频引导图；
     它只作为 SDXL 的弱初始信号（strength=0.99），避免把原人物轮廓带入 latent。
   - 高分辨率 SDXL：高清档约 3MP（2048×1472 / 1408×2112），快速档约 2.5MP；
@@ -28,6 +39,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import gc
 import json
 import math
@@ -52,6 +64,8 @@ ISNET_MODEL = MODELS / "isnet_anime.onnx"
 ANIME_CLS_MODEL = MODELS / "anime_real_mobilenet.onnx"
 ANIME_CLS_META = MODELS / "anime_real_meta.json"
 ESRGAN_MODEL = MODELS / "real_esrgan_x2_fp16.onnx"
+WD_TAGGER_MODEL = MODELS / "wd-vit-tagger-v3.onnx"
+WD_TAGGER_TAGS = MODELS / "wd-vit-tagger-v3.tags.csv"
 
 # ONNX Runtime 的 CUDA EP 优先复用 PyTorch 自带的 CUDA / cuDNN 运行库，
 # 这样无需再安装约 2.4 GB 的 nvidia-* pip 包（它们和 torch/lib 是重复副本）。
@@ -415,6 +429,335 @@ def filter_alpha_by_support(alpha_img: Image.Image, support_img: Image.Image) ->
     return out, keep_n, drop_n
 
 
+# ---------------------------------------------------------------------------
+# 二次元高清局部精修（2.2）
+# ---------------------------------------------------------------------------
+def _birefnet_new_session(path: Path):
+    so = ort.SessionOptions()
+    so.log_severity_level = 3
+    return ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
+
+
+def _birefnet_infer(sess, rgb_square: np.ndarray) -> np.ndarray:
+    """把已经准备好、边长 2048 的 RGB(0..1) 方图送进 BiRefNet HR，返回 0..1 alpha。"""
+    arr = np.asarray(rgb_square, dtype=np.float32)
+    if float(arr.max()) > 1.5:
+        arr = arr / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    tensor = np.transpose((arr - mean) / std, (2, 0, 1))[None].astype(np.float32)
+    out = sess.run(None, {"input_image": tensor})[0]
+    a = np.asarray(out[0, 0], dtype=np.float32)
+    if float(a.min()) < -0.02 or float(a.max()) > 1.02:
+        a = 1.0 / (1.0 + np.exp(-np.clip(a, -60.0, 60.0)))
+    return np.clip(a, 0.0, 1.0)
+
+
+def _birefnet_square_alpha(sess, img: Image.Image, size: int = 2048) -> np.ndarray:
+    """整图直接缩放成 size²（与 2.1 行为一致），返回原图尺寸的 0..1 alpha。"""
+    w, h = img.size
+    arr = np.asarray(img.resize((size, size), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    a = _birefnet_infer(sess, arr)
+    alpha = Image.fromarray((a * 255.0).round().astype(np.uint8), "L").resize((w, h), Image.Resampling.BILINEAR)
+    return np.asarray(alpha, dtype=np.float32) / 255.0
+
+
+def _birefnet_letterbox_alpha(sess, img: Image.Image, size: int = 2048) -> np.ndarray:
+    """保持长宽比：长边缩到 2048，短边用 edge 填充到 2048²，再还原到原图尺寸。
+
+    对竖图，2.1 的整图直接压成正方形会把人物横向压扁约 2 倍，长发/大袖摆容
+    易被当成背景。等比构图能把这些轮廓找回来（同时也会把靠得很近的枝干等算进来，
+    之后用距离门控 + ISNet 过滤处理）。
+    """
+    w, h = img.size
+    scale = size / float(max(w, h))
+    nw, nh = max(8, int(round(w * scale))), max(8, int(round(h * scale)))
+    small = img.resize((nw, nh), Image.Resampling.BILINEAR)
+    arr = np.asarray(small, dtype=np.float32) / 255.0
+    pad_l = (size - nw) // 2
+    pad_r = size - nw - pad_l
+    pad_t = (size - nh) // 2
+    pad_b = size - nh - pad_t
+    canvas = np.pad(arr, ((pad_t, pad_b), (pad_l, pad_r), (0, 0)), mode="edge")
+    a = _birefnet_infer(sess, canvas)[pad_t : pad_t + nh, pad_l : pad_l + nw]
+    alpha = Image.fromarray((a * 255.0).round().astype(np.uint8), "L").resize((w, h), Image.Resampling.BILINEAR)
+    return np.asarray(alpha, dtype=np.float32) / 255.0
+
+
+def _crop_edge_window(h: int, w: int, ramp: int, left: bool, right: bool, top: bool, bottom: bool) -> np.ndarray:
+    """裁剪块在“切断人物”的边上羽化到 0；贴着原图边缘的边不羽化。"""
+    wy = np.ones(h, dtype=np.float32)
+    wx = np.ones(w, dtype=np.float32)
+    if top:
+        wy[:ramp] = np.linspace(0.0, 1.0, ramp, endpoint=False)
+    if bottom:
+        wy[h - ramp :] = np.linspace(1.0, 0.0, ramp)
+    if left:
+        wx[:ramp] = np.linspace(0.0, 1.0, ramp, endpoint=False)
+    if right:
+        wx[w - ramp :] = np.linspace(1.0, 0.0, ramp)
+    return wy[:, None] * wx[None, :]
+
+
+def refine_anime_alpha(
+    im: Image.Image,
+    alpha_img: Image.Image,
+    isnet_img: Image.Image,
+    birefnet_path: Path,
+    enabled: bool = True,
+) -> tuple[Image.Image, np.ndarray | None, dict]:
+    """二次元高清的自动局部精修（2.2）。
+
+    触发条件：ISNet 判定的二次元主体面积 >= BiRefNet 主体面积 × 1.30，且
+    ISNet 有 >= 0.6% 画面的区域被 BiRefNet 判成背景（竖图/长发/大袖摆时常见）。
+
+    补救步骤：
+      1) 以人物 bbox 为基准，自动取「头部/发丝」和「袖摆/上身」两块局部正方形裁剪，
+         用 BiRefNet HR 2048 再做一次抠图（局部上下文更大，能把整图漏掉的发丝和
+         袖摆找回来）。裁剪边按羽化窗口合入，不会留下平直的裁剪切边。
+      2) 用保持长宽比的 letterbox 构图再跑一次 BiRefNet HR，补回长袖、大裙摆等
+         被 2048² 压扁后漏掉的轮廓。
+      3) 用 ISNet 与 BiRefNet 高置信区域做「距离门控」的并集补充（只接受离人物
+         主体不超过 0.07×短边 的补丁），再用连通域清理去掉孤立误检。
+
+    返回 (最终 alpha, 背景清理附加区 bool 数组或 None, 诊断信息)。
+    """
+    w, h = im.size
+    a = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0
+    isn = np.asarray(isnet_img.convert("L"), dtype=np.float32) / 255.0
+    cov0 = float((a > 0.5).mean())
+    is_cov = float((isn > 0.5).mean())
+    miss = (isn > 0.5) & (a < 0.35)
+    info: dict = {
+        "enabled": bool(enabled),
+        "triggered": False,
+        "baseCoverage": round(cov0, 4),
+        "isnetCoverage": round(is_cov, 4),
+        "missCoverage": round(float(miss.mean()), 4),
+        "seconds": 0.0,
+    }
+    if not enabled or cov0 <= 0.0 or is_cov <= 0.0:
+        return alpha_img, None, info
+    ratio = is_cov / max(cov0, 1e-6)
+    info["coverageRatio"] = round(ratio, 3)
+    if ratio < 1.30 or float(miss.mean()) < 0.006:
+        return alpha_img, None, info
+    info["triggered"] = True
+    t0 = time.perf_counter()
+    log(f"anime refine: base={cov0:.4f} isnet={is_cov:.4f} ratio={ratio:.2f} miss={float(miss.mean()):.4f}")
+
+    # 用“最大连通域”作人物锚点（2.1 的 filtered alpha 可能还带着顶部枝干之类的小杂点，
+    # 直接取全图 bbox 会被拉到 y=0，裁剪框就全错了）。
+    alab, an = ndimage.label(a > 0.5)
+    asizes = np.bincount(alab.ravel(), minlength=an + 1)
+    amain = alab == (int(np.argmax(asizes[1:])) + 1) if an else (a > 0.5)
+    ys, xs = np.where(amain)
+    bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    # 主体贴近画面右缘（尤其竖图）时把裁剪贴到右缘，否则只留 4% 边距。
+    edge_margin = 0.35 * min(w, h)
+    right = w if (w - bx1) <= edge_margin else min(w, bx1 + int(round(0.04 * w)))
+    # 头部/发丝裁剪：贴着人物主体上沿，边长 0.61×短边
+    s1 = int(np.clip(round(min(w, h) * 0.61), 512, 1024))
+    x0 = max(0, right - s1)
+    y0 = max(0, min(h - s1, by0 - int(round(0.08 * s1))))
+    head_box = (x0, y0, x0 + s1, y0 + s1)
+    # 袖摆/上身裁剪：主体高度 29% 处，边长 0.5×短边
+    s2 = int(np.clip(round(min(w, h) * 0.5), 480, 900))
+    x0b = max(0, right - s2)
+    y0b = max(0, min(h - s2, by0 + int(round(0.29 * (by1 - by0)))))
+    sleeve_box = (x0b, y0b, x0b + s2, y0b + s2)
+    info["crops"] = [
+        {"kind": "hair", "box": [int(v) for v in head_box]},
+        {"kind": "sleeve", "box": [int(v) for v in sleeve_box]},
+    ]
+    log(f"anime refine boxes: hair={head_box} sleeve={sleeve_box}")
+
+    progress("matte_refine", 0.14, "正在对二次元人物的发丝与袖摆做局部二次抠图…")
+    sess = _birefnet_new_session(birefnet_path)
+    try:
+        u = a.copy()
+        for name, box in (("hair", head_box), ("sleeve", sleeve_box)):
+            crop = im.crop(box)
+            arr = np.asarray(crop.resize((2048, 2048), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+            ca = _birefnet_infer(sess, arr)
+            ca_img = Image.fromarray((ca * 255.0).round().astype(np.uint8), "L").resize(crop.size, Image.Resampling.BILINEAR)
+            ca = np.asarray(ca_img, dtype=np.float32) / 255.0
+            ca = np.clip((ca - 0.05) / 0.95, 0.0, 1.0)
+            ramp = int(np.clip(round(0.06 * max(crop.size)), 24, 72))
+            win = _crop_edge_window(
+                crop.size[1], crop.size[0], ramp,
+                left=box[0] > 0, right=box[2] < w, top=box[1] > 0, bottom=box[3] < h,
+            )
+            full = np.zeros((h, w), dtype=np.float32)
+            full[box[1] : box[3], box[0] : box[2]] = ca * win
+            u = np.maximum(u, full)
+            log(f"anime refine crop {name}: box={box} mean={float(ca.mean()):.4f}")
+
+        progress("matte_refine", 0.21, "正在用等比构图复核被压扁的长发、袖摆与裙摆轮廓…")
+        lb = _birefnet_letterbox_alpha(sess, im)
+    finally:
+        try:
+            del sess
+        except Exception:
+            pass
+        gc.collect()
+
+    lab, n = ndimage.label(u > 0.5)
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    main = lab == (int(np.argmax(sizes[1:])) + 1) if n else np.zeros_like(u, dtype=bool)
+    dmain = ndimage.distance_transform_edt(~main)
+    gate_d = int(np.clip(round(0.07 * min(w, h)), 32, 140))
+    gate = dmain <= gate_d
+    l_soft = np.clip((lb - 0.5) / 0.5, 0.0, 1.0) * (lb > 0.5)
+    i_soft = np.clip((isn - 0.35) / 0.5, 0.0, 1.0) * (isn > 0.35)
+    u2 = np.maximum.reduce([u, l_soft * gate, i_soft * gate])
+
+    # 连通域清理：只保留与主体连通（2px 容差）或足够大的块，去掉孤立误检。
+    adj = ndimage.binary_dilation(main, iterations=2)
+    lab2, n2 = ndimage.label(u2 > 0.5)
+    sz = np.bincount(lab2.ravel(), minlength=n2 + 1)
+    keep = np.zeros(n2 + 1, dtype=bool)
+    for cid in range(1, n2 + 1):
+        if sz[cid] >= 20 and ((lab2 == cid) & adj).any():
+            keep[cid] = True
+    final = np.where(ndimage.binary_dilation(keep[lab2], iterations=2), u2, 0.0) if n2 else u2
+    final = np.clip(final, 0.0, 1.0)
+
+    # 背景重建时额外清理的“疑似衣物残片”区域：高置信 letterbox / ISNet 且靠近主体。
+    flab, fn = ndimage.label(final > 0.5)
+    if fn:
+        fsizes = np.bincount(flab.ravel(), minlength=fn + 1)
+        fm = flab == (int(np.argmax(fsizes[1:])) + 1)
+        fd = ndimage.distance_transform_edt(~fm)
+        extra = ((lb > 0.45) | (isn > 0.35)) & (fd <= gate_d) & (final < 0.5)
+    else:
+        extra = np.zeros((h, w), dtype=bool)
+
+    out = Image.fromarray(np.clip(final * 255.0, 0, 255).round().astype(np.uint8), "L")
+    info.update(
+        {
+            "gateDistance": int(gate_d),
+            "finalCoverage": round(float((final > 0.5).mean()), 4),
+            "extraMaskCoverage": round(float(extra.mean()), 4),
+            "seconds": round(time.perf_counter() - t0, 1),
+        }
+    )
+    log(
+        f"anime refine done: coverage {cov0:.4f}->{float((final > 0.5).mean()):.4f} "
+        f"gateD={gate_d} extraMask={float(extra.mean()):.4f} {info['seconds']}s"
+    )
+    return out, extra, info
+
+
+# ---------------------------------------------------------------------------
+# 二次元背景场景识别（WD ViT Tagger v3，可选；2.2）
+# ---------------------------------------------------------------------------
+_SCENE_TAG_KEYS = (
+    "tree", "branch", "cherry blossom", "petal", "flower", "leaf", "leaves", "grass", "plant", "forest",
+    "garden", "bush", "moss", "indoors", "outdoors", "window", "curtain", "door", "wall", "floor",
+    "ceiling", "roof", "architecture", "building", "house", "room", "classroom", "street", "city",
+    "bridge", "stairs", "staircase", "railing", "fence", "table", "chair", "couch", "sofa", "bench",
+    "bed", "shelf", "desk", "lantern", "lamp", "vase", "pillow", "cushion", "rug", "carpet",
+    "book", "painting", "mirror", "clock", "basket", "sky", "cloud", "sun", "moon", "star",
+    "sunset", "sunrise", "ocean", "sea", "beach", "wave", "lake", "river", "waterfall", "mountain",
+    "hill", "field", "meadow", "path", "road", "snow", "rain", "night", "rainbow", "umbrella",
+    "fountain", "statue", "pillar", "tower", "castle", "temple", "shrine", "torii", "butterfly",
+    "windowpane", "shoji", "tatami", "stool", "teacup", "tea set", "cup", "plate", "bowl", "pot",
+)
+_SCENE_TAG_BLOCK = (
+    "hair", "sleeve", "dress", "clothes", "clothing", "outfit", "glove", "shoe", "hat", "headwear",
+    "ornament", "ribbon", "necklace", "jewelry", "smile", "eye", "face", "pose", "standing",
+    "sitting", "holding", "character", "girl", "boy", "solo", "focus", "viewer", "skirt", "shirt",
+    "jacket", "uniform", "bride", "maid", "nurse", "school", "tie", "bow", "earring", "bare",
+    "thigh", "leg", "arm", "hand", "finger", "breast", "cleavage", "navel", "makeup", "silhouette",
+    "shadow", "looking", "from behind", "from side", "glasses", "mask", "cape", "veil", "tassel",
+    "bead", "pearl", "collar", "belt", "boot", "heel", "sandal", "kimono", "yukata", "haori",
+    "sarong", "robe", "gown", "cloak", "scarf", "sock", "pantyhose", "thighhighs", "tail", "horn",
+    "wing", "weapon", "sword", "gun", "instrument", "microphone", "food", "drink", "title",
+    "watermark", "logo", "signature", "text", "border", "frame", "letterboxed", "blurry", "jpeg",
+    "lowres", "artist", "bad", "idol", "vocaloid", "ear",
+)
+
+
+def _tagger_ready() -> bool:
+    return _file_ok(WD_TAGGER_MODEL, 100_000_000) and WD_TAGGER_TAGS.is_file()
+
+
+def _tagger_preprocess(img: Image.Image, size: int = 448) -> np.ndarray:
+    """WD tagger 约定：白底补成正方形 → BICUBIC 缩到 448 → RGB 转 BGR，0..1 浮点。"""
+    w, h = img.size
+    side = max(w, h)
+    canvas = Image.new("RGB", (side, side), (255, 255, 255))
+    canvas.paste(img.convert("RGB"), ((side - w) // 2, (side - h) // 2))
+    canvas = canvas.resize((size, size), Image.Resampling.BICUBIC)
+    arr = np.asarray(canvas, dtype=np.float32)[:, :, ::-1]
+    return arr[None]
+
+
+def _is_scene_tag(tag: str) -> bool:
+    t = tag.lower()
+    if any(k in t for k in _SCENE_TAG_BLOCK):
+        return False
+    return any(k in t for k in _SCENE_TAG_KEYS)
+
+
+def detect_scene_tags(im: Image.Image, alpha_img: Image.Image) -> tuple[list[str], dict]:
+    """用 WD ViT Tagger v3 读原图 + “人物抠掉后”的图，只保留场景类标签。
+
+    原图标签里混着大量人物/服饰词（1girl、long hair、dress…），直接塞进提示词会
+    让 SDXL 更想画人。这里把 ISNet 人物区域涂成中性灰再标一次，以背景标签为主，
+    并只放行场景白名单里的词（cherry blossoms / window / couch …）。模型缺失时
+    静默跳过，退回 2.1 的通用动漫背景提示词。
+    """
+    info: dict = {"available": _tagger_ready(), "model": "wd-vit-tagger-v3", "threshold": 0.24, "tags": []}
+    if not info["available"] or ort is None:
+        return [], info
+    try:
+        rows = list(csv.DictReader(WD_TAGGER_TAGS.open(encoding="utf-8")))
+        names = [r["name"].replace("_", " ") for r in rows]
+        cats = np.array([int(r["category"]) for r in rows])
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        sess = ort.InferenceSession(str(WD_TAGGER_MODEL), sess_options=so, providers=["CPUExecutionProvider"])
+        inp = sess.get_inputs()[0]
+        size = int(inp.shape[1]) if len(inp.shape) >= 4 and isinstance(inp.shape[1], int) else 448
+
+        def probs_for(img: Image.Image) -> np.ndarray:
+            feed = {inp.name: _tagger_preprocess(img, size)}
+            out = np.asarray(sess.run(None, feed)[0][0], dtype=np.float32)
+            if float(out.min()) < -0.05 or float(out.max()) > 1.02:
+                out = 1.0 / (1.0 + np.exp(-np.clip(out, -60.0, 60.0)))
+            return out
+
+        p_full = probs_for(im)
+        w, h = im.size
+        arr = np.asarray(im.convert("RGB"), dtype=np.uint8).copy()
+        m = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0 > 0.5
+        m = ndimage.binary_dilation(m, iterations=max(2, round(0.004 * min(w, h))))
+        arr[m] = 128
+        p_masked = probs_for(Image.fromarray(arr, "RGB"))
+        pm = np.maximum(p_full, p_masked)
+        gi = np.where(cats == 0)[0]
+        order = gi[np.argsort(pm[gi])[::-1]]
+        picked: list[dict] = []
+        for i in order:
+            if float(pm[i]) < 0.24:
+                break
+            if _is_scene_tag(names[i]):
+                picked.append({"tag": names[i], "probability": round(float(pm[i]), 3)})
+            if len(picked) >= 14:
+                break
+        info["tags"] = picked
+        tags = [t["tag"] for t in picked]
+        log("scene tags: " + (", ".join(tags) if tags else "(none)"))
+        return tags, info
+    except Exception as exc:  # 标签模型只是锦上添花，失败不影响主流程
+        log(f"scene tagger failed: {exc}")
+        info["available"] = False
+        info["error"] = str(exc)[:200]
+        return [], info
+
+
 def build_inpaint_mask(alpha_img: Image.Image, fraction: float, min_radius: int, max_radius: int = 128) -> tuple[np.ndarray, np.ndarray, int]:
     w, h = alpha_img.size
     alpha = np.asarray(alpha_img, dtype=np.float32) / 255.0
@@ -478,11 +821,18 @@ def translate_prompt(prompt: str) -> str:
     return prompt[:360]
 
 
-def build_prompts(subject: str, user_prompt: str) -> tuple[str, str, str]:
+def build_prompts(
+    subject: str, user_prompt: str, scene_tags: list[str] | None = None
+) -> tuple[str, str, str, str]:
     translated = translate_prompt(user_prompt)
+    prompt_source = "user" if translated else "generic"
+    auto_tags = [str(t).strip() for t in (scene_tags or []) if str(t).strip()][:14]
+    if not translated and subject == "anime" and auto_tags:
+        translated = ", ".join(auto_tags)
+        prompt_source = "auto-scene"
     if subject == "anime":
         base = (
-            "a seamless, highly detailed anime illustration background continuation, empty scenery without people, "
+            "scenery, no humans, a seamless, highly detailed anime illustration background continuation, empty scenery without people, "
             "detailed background art, clean line art, crisp edges, rich colors, matching the surrounding art style, high quality"
         )
         negative = (
@@ -490,6 +840,12 @@ def build_prompts(subject: str, user_prompt: str) -> tuple[str, str, str]:
             "multiple girls, text, watermark, logo, signature, frame, split image, blurry, out of focus, smeared, lowres, "
             "photo, photorealistic, 3d render, realistic"
         )
+        if prompt_source == "auto-scene":
+            # 场景标签来自原图，容易把人物/服饰也带进来；再加一层人物与衣料负面词。
+            negative += (
+                ", person, human, figure, body, limbs, hand, arm, leg, feet, dress, kimono, robe, sleeve, "
+                "clothing, fabric, cloth, drape"
+            )
     else:
         base = (
             "a seamless, highly detailed continuation of the surrounding real-world background, empty scene without people, "
@@ -501,7 +857,7 @@ def build_prompts(subject: str, user_prompt: str) -> tuple[str, str, str]:
             "painting, illustration, cartoon, anime, 3d render"
         )
     prompt = f"{translated}, {base}" if translated else base
-    return prompt[:500], negative, translated
+    return prompt[:500], negative[:1200], translated, prompt_source
 
 
 # ---------------------------------------------------------------------------
@@ -665,6 +1021,7 @@ def run_sdxl_inpaint(
     quality: str,
     user_prompt: str,
     guide: Image.Image,
+    scene_tags: list[str] | None = None,
 ) -> tuple[Image.Image, dict, float, tuple[int, int]]:
     """高分辨率 SDXL Inpainting：干净背景引导 + 弱初始信号 + 整块重建。"""
     w, h = im.size
@@ -676,7 +1033,7 @@ def run_sdxl_inpaint(
     guidance = 7.5
     seed = 20261219
     strength = 0.99
-    prompt, negative, translated = build_prompts(subject, user_prompt)
+    prompt, negative, translated, prompt_source = build_prompts(subject, user_prompt, scene_tags)
     log(f"sdxl gen size={gw}x{gh} ({gw * gh / 1e6:.2f}MP) steps={steps} guidance={guidance} strength={strength} seed={seed} subject={subject}")
     log(f"sdxl prompt: {prompt}")
     log(f"sdxl negative: {negative}")
@@ -753,6 +1110,7 @@ def run_sdxl_inpaint(
         "prompt": prompt,
         "negative": negative,
         "userPrompt": translated,
+        "promptSource": prompt_source,
         "steps": steps,
         "guidance": guidance,
         "strength": strength,
@@ -1042,13 +1400,15 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.1）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.2）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
             f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
+            "二次元增强（2.2）：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；",
+            "    未填写背景描述时，会自动识别可见背景里的场景元素（樱花、窗、沙发…）来约束补全。",
             "",
             "foreground.png —— 人物层：RGBA PNG，只有人物，背景透明。",
             "background.png —— 场景层：RGB PNG，完整背景，原人物位置已由 AI 重建。",
@@ -1092,6 +1452,9 @@ def main() -> int:
     parser.add_argument("--original-name", default="")
     # 仅用于调试 / 人工修复：复用一张与原图同尺寸的灰度 alpha（0-255），跳过抠图模型。
     parser.add_argument("--alpha-file", default="")
+    # 2.2 二次元增强：默认开启；出问题时可用这两个开关退回 2.1 的抠图 / 通用提示词。
+    parser.add_argument("--no-anime-refine", action="store_true")
+    parser.add_argument("--no-scene-tags", action="store_true")
     args = parser.parse_args()
 
     if ort is None:
@@ -1152,6 +1515,7 @@ def main() -> int:
             else:
                 alpha_img, matte_device, matte_cost = run_birefnet(im, args.quality, matte_path, matte_label)
             anime_support_dropped = 0
+            support_img = None
             if subject_resolved == "anime" and matte_kind == "birefnet" and _file_ok(ISNET_MODEL, 50_000_000):
                 # 高清档保留 BiRefNet HR 的发丝细节，再用 ISNet 的二次元主体域去掉背景花丛等误识别。
                 progress("matte_refine", 0.26, "正在用二次元分割模型清理主体之外的误识别区域…")
@@ -1160,24 +1524,60 @@ def main() -> int:
                 alpha_img = filtered
                 if anime_support_dropped:
                     matte_label = matte_label + " + ISNet 主体过滤"
+
+        # 2.2：二次元高清自动局部精修（只在明显漏抠时触发，真人 / 快速档不受影响）。
+        refine_extra = None
+        refine_info: dict = {"enabled": False, "triggered": False}
+        if (
+            not precomputed_alpha
+            and not args.no_anime_refine
+            and subject_resolved == "anime"
+            and matte_kind == "birefnet"
+            and support_img is not None
+        ):
+            progress("matte_refine", 0.27, "正在检查二次元人物的发丝、袖摆与裙摆是否被漏抠…")
+            refined_alpha, refine_extra, refine_info = refine_anime_alpha(
+                im, alpha_img, support_img, matte_path, enabled=True
+            )
+            if refine_info.get("triggered"):
+                alpha_img = refined_alpha
+                matte_label = matte_label + " + 局部二次抠图 / 等比构图复核"
+                matte_cost += float(refine_info.get("seconds", 0.0)) * 1000.0
+                log(f"anime refine applied: coverage={refine_info.get('finalCoverage')}")
         timings["matteMs"] = round(matte_cost)
         progress("matte_done", 0.32, "人物蒙版已生成，正在准备背景重建遮罩…")
 
         # 3) 背景重建遮罩：比 1.0 略收紧（SDXL 对边界上下文更稳），仍留光晕防残影。
         fraction = 0.025 if args.quality == "high" else 0.035
         alpha, mask, dilate_radius = build_inpaint_mask(alpha_img, fraction, 10)
+        mask_source = "person-alpha"
+        if refine_extra is not None and bool(np.asarray(refine_extra).any()):
+            # 2.2：背景清理区可以略大于人物 alpha——把紧贴人物的高置信“疑似衣物残片”
+            # 也交给 SDXL 重画，避免它把这些残片当成参考、把背景继续补成衣服。
+            mask_src = (alpha > 0.015) | np.asarray(refine_extra, dtype=bool)
+            mask = ndimage.distance_transform_edt(~mask_src) <= dilate_radius
+            mask_source = "person-alpha+scene-cleanup"
         person_coverage = float((alpha > 0.5).mean())
         mask_coverage = float(mask.mean())
-        log(f"mask: coverage={mask_coverage:.4f} radius={dilate_radius} person={person_coverage:.4f}")
+        log(f"mask: coverage={mask_coverage:.4f} radius={dilate_radius} person={person_coverage:.4f} source={mask_source}")
         if mask_coverage > 0.72:
             warnings.append("人物及边缘区域占画面比例较大，补全的背景会更依赖模型推断；建议检查场景层的自然度，必要时换构图或填写背景描述。")
         elif mask_coverage > 0.48 and not translate_prompt(args.prompt):
             warnings.append("人物遮挡面积较大，背景由模型依据周围可见画面推断；建议检查场景层，必要时填写背景描述后重试。")
 
+        # 2.2：二次元背景场景识别（可选；模型缺失时静默跳过）。
+        scene_tags: list[str] = []
+        scene_info: dict = {"available": False}
+        if subject_resolved == "anime" and not args.no_scene_tags:
+            progress("scene", 0.33, "正在识别可见背景里的场景元素，用来约束背景补全…")
+            scene_tags, scene_info = detect_scene_tags(im, alpha_img)
+
         # 4) 背景生成
         background_engine = "generative" if use_generative else "classic"
         background_prompt = ""
         background_negative = ""
+        background_prompt_user = translate_prompt(args.prompt)
+        background_prompt_source = "user" if background_prompt_user else "generic"
         upscaler = "none"
         inpaint_model = "LaMa"
         inpaint_device = "CPU"
@@ -1202,10 +1602,12 @@ def main() -> int:
 
                 # 4b) 高分辨率 SDXL：干净引导只作为 strength=0.99 的弱初始信号。
                 painted_gen, sdxl_info, gen_cost, gen_size = run_sdxl_inpaint(
-                    im, mask, subject_resolved, args.quality, args.prompt, guide_img
+                    im, mask, subject_resolved, args.quality, args.prompt, guide_img, scene_tags=scene_tags
                 )
                 background_prompt = sdxl_info["prompt"]
                 background_negative = sdxl_info["negative"]
+                background_prompt_user = sdxl_info.get("userPrompt", background_prompt_user)
+                background_prompt_source = sdxl_info.get("promptSource", background_prompt_source)
                 sdxl_load_ms = sdxl_info["loadMs"]
                 sdxl_gen_ms = sdxl_info["genMs"]
                 inpaint_model = "SDXL Inpainting 0.1"
@@ -1318,7 +1720,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.1.0",
+            "version": "2.2.0",
             "width": w,
             "height": h,
             "quality": args.quality,
@@ -1341,8 +1743,13 @@ def main() -> int:
             "sdxlPeakVramMb": peak_vram_mb,
             "upscaler": upscaler,
             "backgroundPrompt": background_prompt,
-            "backgroundPromptUser": translate_prompt(args.prompt),
+            "backgroundPromptUser": background_prompt_user,
+            "backgroundPromptSource": background_prompt_source,
             "backgroundNegativePrompt": background_negative,
+            "sceneTags": scene_tags,
+            "scene": scene_info,
+            "animeRefine": refine_info,
+            "maskSource": mask_source,
             "guide": guide_info,
             "harmonize": harmonize_info,
             "matteMs": timings["matteMs"],
