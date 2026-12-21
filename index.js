@@ -708,7 +708,7 @@ export function apply(ctx, rawConfig = {}) {
     const tool = {
       name: 'depth_wallpaper',
       description:
-        '景深壁纸 2.1：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟，fast 档约 2.5–4 分钟。',
+        '景深壁纸 2.1：把真人照片或二次元插画拆成用于小米景深壁纸的两张同尺寸图片——人物层（RGBA PNG，只有人物、背景透明）和场景层（RGB PNG，原人物区域由生成式 AI 重建的完整背景）。在本机离线运行 BiRefNet / isnet-anime 抠图；背景以干净、不含人影的周围画面为引导，由 SDXL Inpainting 在约 3MP（高清）或 2.5MP（快速）直接生成高分辨率场景，再用 Real-ESRGAN ×2 提升到原生级细节，并用调和插值校正整块色调、连续羽化合成；遮罩外背景像素与人物层 RGB 保持原样。可自动判断真人 / 二次元，也可用 subject 指定；可选 prompt 描述背景内容。当用户要制作景深壁纸、把人物抠出来并补全/复现背景、或生成前景/背景两层图时使用。high 档约 5–8 分钟，fast 档约 2.5–4 分钟。注意：运行期间内存 / CPU 占用会明显升高（16 GB 内存实测接近占满），GPU 利用率偏低属正常，大图显存可能接近 8 GB；完整运行时约占 10.5 GB 硬盘，历史输出不会自动清理。',
       parameters: {
         type: 'object',
         additionalProperties: false,

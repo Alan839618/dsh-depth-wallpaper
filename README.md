@@ -9,6 +9,8 @@
 
 > **反馈与安全**：遇到 Bug、兼容性问题或想提新功能，请到 [GitHub Issues](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（插件弹窗底部也有「反馈问题」入口）；使用问题、心得与作品可以发到 [Discussions](https://github.com/Alan839618/dsh-depth-wallpaper/discussions)。**发现安全漏洞请不要公开提交 Issue**，请使用 [私密漏洞报告](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)，详见 [SECURITY.md](SECURITY.md)。
 
+> **⚠️ 资源占用提示（先看，避免惊慌）**：生成时 **内存和 CPU 占用会明显升高**——16 GB 内存的机器实测物理内存会接近占满，Windows 会大量使用页面文件（虚拟内存，`C:\pagefile.sys`），所以**硬盘占用也会临时上涨**；**GPU 利用率偏低是正常的**（高清抠图在 CPU 上跑，SDXL 用 CPU offload 按需把模型搬上显卡），**显存峰值：SDXL 约 3.2–3.6 GB，大图上采样阶段可达约 7.8 GB（8 GB 卡接近占满但能完成）**。完整运行时约 **10.5 GB** 硬盘；历史输出不会自动清理。这不是卡死或泄漏，任务结束后内存会释放。详见 [资源占用与注意事项](#资源占用与注意事项)。
+
 ## 2.1 升级了什么（相对 2.0 速览）
 
 | 方面 | 2.0 | 2.1 的升级 |
@@ -18,7 +20,7 @@
 | **动漫灰黑竖条 / 海浪糊块** | LaMa 替换整块遮罩低频，SDXL 只剩高频；低分辨率 LaMa 的涂抹被保留下来 | **删除 LaMa 全遮罩融合**，SDXL 主导整块重建、保留完整频段；LaMa 只保留为兼容 / 回退路径 |
 | **色调与接缝** | 边界权重从 0 跳到约 0.59；无整块色差校正 | **Laplace 调和插值**只在低频上校色（不换结构），配合距离场 `smoothstep` 宽羽化，边界权重严格为 0 |
 | **体积** | 完整生成式运行时 **16.37GB** | **10.52GB（−35.7%）**：UNet int8 量化（4.9→2.45GB）、删除重复 nvidia 库、移除 OpenCV 与 torch 构建文件 |
-| **显存** | 2.5MP fp16 UNet 峰值约 **5.9GB** | 3MP int8 峰值约 **3.6GB**；2.5MP int8 约 **3.5GB** |
+| **显存** | 2.5MP fp16 UNet 峰值约 **5.9GB** | SDXL 3MP int8 分配峰值约 **3.6GB**（整卡约 5.5GB）；12MP 上采样阶段整卡峰值约 7.8GB（8 GB 卡接近占满） |
 | **快速档** | 16 步 / 约 0.8MP / Lanczos 放大，偏软 | 16 步 / 约 2.5MP + Real-ESRGAN ×2，清晰度大幅提升 |
 | **大遮挡** | >48% 且无描述时跳过 SDXL，只用 LaMa 保守补全 | 一律运行高分辨率 SDXL；>48% / >72% 仅给检查提示，>94% 报错 |
 | **实测耗时** | 真人高清 4 分 13 秒；动漫高清 4 分 05 秒；真人快速 2 分 09 秒 | 真人高清 **4 分 44 秒**；动漫高清 **4 分 58 秒**；真人快速 **2 分 41 秒** |
@@ -50,8 +52,9 @@
 | 系统 | Windows 10 / 11 |
 | DSH | Desktop 0.3.0-rc.4 或更高 |
 | Python | 3.10（`py -3.10` 可在 PATH 中调用，或通过 `-Python` 指定 `python.exe`） |
-| 显卡 | NVIDIA GPU，建议 8 GB 显存（RTX 5060 Laptop 8 GB 实测 3MP int8 SDXL 峰值约 3.6 GB）；也可 `-CpuOnly` 兼容模式 |
-| 磁盘 | **约 10.5 GB** 完整生成式运行时（2.0 为 16.4 GB）；其中 venv 约 5.4 GB、模型约 5.4 GB |
+| 内存 | **建议 16 GB 及以上**。16 GB 实测可完成 4096×2932 高清，但生成时物理内存会接近占满（见[资源占用](#资源占用与注意事项)）；更高内存更从容，更低内存未验证 |
+| 显卡 | NVIDIA GPU，**8 GB 显存起步**（RTX 5060 Laptop 8 GB 实测 int8 SDXL 峰值约 3.2–3.6 GB；4096×2932 大图的 Real-ESRGAN ×2 上采样阶段 `nvidia-smi` 峰值约 7.8 GB，接近占满但能完成）；更大显存更从容（未实测）；也可 `-CpuOnly` 兼容模式 |
+| 磁盘 | **约 10.5 GB** 完整生成式运行时（2.0 为 16.4 GB；其中 venv 约 5.3 GB、模型约 5.3 GB）；首次安装 / 量化还需数 GB 临时空间与可能的页面文件增长，**建议预留 25–30 GB 可用空间**；历史输出不会自动清理 |
 | 网络 | 首次安装下载运行时与模型需要联网；之后推理完全离线 |
 
 ### 步骤
@@ -75,6 +78,7 @@
    - 没有 NVIDIA 显卡可加 `-CpuOnly`：不安装 PyTorch / SDXL，插件自动使用 LaMa 兼容模式。
    - Python 不在 PATH 时可加 `-Python "C:\path\to\python.exe"`。
    - 国内网络下载慢时，脚本使用并行 Range 下载器并自动重试；中断后重新运行会跳过已完成文件。
+   - 安装 / 量化期间同样会占用大量内存（16 GB 机器可能接近占满），并产生 pip 临时文件、量化中间权重等临时占用；装好后约 10.5 GB。详情见[资源占用与注意事项](#资源占用与注意事项)。
 
 3. **在 DSH 中安装插件**：
 
@@ -159,8 +163,8 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 | **高清重建（推荐）** | 真人：BiRefNet HR Matting 2048；二次元：BiRefNet HR 2048 + ISNet 主体过滤 | 干净行插值引导 → SDXL Inpainting 28 步 / 约 3MP（1408×2112 或 2048×1472）→ Real-ESRGAN ×2（约 12MP）→ 缩回原图 → 调和色调协调 | 真人 2400×3595：**4 分 44 秒**；二次元 4096×2932：**4 分 58 秒** |
 | **快速重建** | 真人：BiRefNet Portrait 1024；二次元：ISNet Anime 1024 | 干净行插值引导 → SDXL Inpainting 16 步 / 约 2.5MP → Real-ESRGAN ×2 → 缩回原图 → 调和色调协调 | 真人 2400×3595：**2 分 41 秒**（HTTP 端到端实测；流水线 2 分 38 秒）；二次元 4096×2932：同一条 2.5MP 路径 |
 
-- 8 GB 显存可运行：SDXL 使用 CPU offload + VAE tiling/slicing；int8 UNet 下 3MP 生成峰值约 3.6 GB。人物蒙版仍用 CPU 推理（本机实测比 CUDA EP 更快，2048 HR 在 8 GB 上会 OOM）。
-- 耗时随 CPU / GPU 负载波动；高清档里人物抠图约 1.6–1.8 分钟、SDXL 生成约 1.8 分钟、ESRGAN 约 1 分钟。
+- **资源占用（重要）**：8 GB 显存可以运行，但大图会接近占满——SDXL 使用 CPU offload + VAE tiling/slicing，3MP int8 生成时 PyTorch 报告的峰值约 **3.6 GB**（`nvidia-smi` 总占用约 5.5 GB）；**4096×2932 大图的 Real-ESRGAN ×2 阶段 `nvidia-smi` 峰值约 7.8 GB**。人物蒙版用 CPU 推理（本机实测比 CUDA EP 更快，2048 HR 在 8 GB 上会 OOM），所以**高清档抠图阶段 GPU 基本空闲、内存接近占满**——这是正常的。详见[资源占用与注意事项](#资源占用与注意事项)。
+- 耗时随 CPU / GPU 负载波动；高清档里人物抠图约 1.6–1.8 分钟、SDXL 生成约 1.8 分钟、ESRGAN 约 1 分钟。**内存 / 显存紧张时优先用快速档**（抠图分辨率 1024，内存压力低于高清档的 2048）；显存紧张时也可以用更小的原图（降低输出分辨率）；不要同时运行两个任务。
 - 详细测试数据和复现说明见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
 ## 背景是怎么重建的
@@ -180,19 +184,52 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - 中文内置约 60 个常见场景词（海边、蓝天、白云、海平线、海浪、沙滩、森林、山、湖、城市、街道、教室、樱花、晚霞等）；更精细的纹理 / 光线 / 风格描述建议用英文。
 - 自动识别人物类型对厚涂、水彩、3D、写实系插画可能判断错误，请手动选「二次元」覆盖。
 
-## 体积与内存
+## 资源占用与注意事项
+
+> **一句话结论**：生成时**内存、CPU 和硬盘（页面文件）占用都很高，GPU 利用率偏低，这是当前设计的正常表现，不是卡死或内存泄漏**；任务结束后内存会释放（本机实测从 15.8 GB 回落到 5.5 GB，无需重启）。
+
+以下是在本机（**16 GB 内存 + RTX 5060 Laptop 8 GB 显存**）上对一次完整 **4096×2932 二次元插画 · 高清档** 运行的 1 秒间隔采样。同一次运行输出校验通过（人物层 RGB 最大差 0、遮罩外背景最大差 0）。
+
+| 项目 | 空闲基线 | 运行峰值 | 说明 |
+| --- | ---: | ---: | --- |
+| 物理内存（系统已用） | 5.8 GB | **15.8 GB / 15.8 GB（100%，可用最低仅约 7 MB）** | 高清档人物抠图阶段最明显；16 GB 机器会接近占满，Windows 开始大量换页 |
+| 提交内存（commit） | 13.6 GB | **39.0 GB** | 超出物理内存的部分由页面文件（虚拟内存）承载；峰值贴近系统提交上限（约 39–41 GB） |
+| Python 推理进程峰值工作集 | — | **约 11.8 GB** | `Get-Process` 的 `PeakWorkingSet64`；进程私有提交最高约 17 GB |
+| GPU 利用率（整次运行） | 约 12%（桌面） | **平均 44%，最高 100%** | 抠图 ~1.7 分钟里 GPU 基本空闲；SDXL 去噪阶段基本持续 100%；Real-ESRGAN 加载权重时 GPU 低、推理时 100% |
+| 显存（`nvidia-smi` 整卡占用，含桌面约 0.95 GB） | 0.95 GB | **SDXL 阶段 5.46 GB；ESRGAN 阶段 7.80 GB / 8.15 GB** | `meta.json` 的 `sdxlPeakVramMb` 是 PyTorch 已分配量（本次 3625 MB），不含 CUDA 上下文 / 驱动 / 其他进程 |
+| C 盘可用空间 | 145.59 GB | 145.24 GB（−0.35 GB） | 页面文件已分配 23.1 → 23.4 GB（WMI 23605 → 23967 MB）；系统记录的历史峰值使用约 18.8 GB |
+| 本次总用时 | — | 5 分 44 秒（344.5 s） | 同一张图此前为 4 分 58 秒；本次 SDXL 加载 / 生成偏慢（26.5 s / 131.9 s，此前 11.5 s / 107.3 s），耗时随系统负载与缓存状态波动 |
+| 输出文件 | — | 约 21 MB | 场景 5.2 + 人物 5.0 + ZIP 10.2 + alpha 0.4 MB；每个任务还保留一份输入副本（约 0.6 MB）；历史任务不会自动删除 |
+
+### 为什么会这样？
+
+- **高清档的人物抠图是最大的内存来源**：BiRefNet HR Matting 以 **2048×2048** 在 **CPU** 上推理，中间激活值很大。实测这一阶段进程峰值工作集约 11.8 GB、系统提交内存最高 39 GB；同时 GPU 基本空闲。16 GB 内存因此被吃满，Windows 只能把不活跃页面换到 `C:\pagefile.sys`——这就是“**硬盘也快满了**”的主要来源（页面文件是系统虚拟内存，不是插件额外写出的模型文件）。
+- **SDXL 使用 CPU offload**：`enable_model_cpu_offload()` 让 UNet / 文本编码器 / VAE 常驻系统内存，按子模块搬到显卡。这样 8 GB 显存能跑 3MP 生成，但内存占用仍高、模块切换时 GPU 要等 CPU。真正去噪时 GPU 可以跑满 100%。
+- **Real-ESRGAN ×2 是显存峰值**：在 CUDA 上把生成背景放大到约 12MP 时，`nvidia-smi` 看到接近 8 GB（7.8 / 8.15 GB）；加载 ONNX session 的前约 30 秒 GPU 也接近空闲，随后推理阶段才跑满。处理较小的图时这部分会低很多。
+- **GPU 利用率低 ≠ 显卡没干活**：一次高清任务里，约 1.6–2.4 分钟是 CPU 抠图（GPU 空闲），随后 SDXL 生成约 2 分钟（其中提示词编码 / 初始准备阶段 GPU 也不忙），最后 ESRGAN 约 1 分钟（前约 30 秒在加载）。整次运行平均 GPU 利用率约 44%；**在 SDXL 去噪或 ESRGAN 推理时打开任务管理器 / `nvidia-smi` 会看到 100%**。任务管理器的默认 GPU 图表可能显示 3D 引擎，CUDA 计算可切换到 Cuda / Compute 引擎查看。
+- **磁盘不是模型“越用越大”**：完整运行时约 10.5 GB 是固定的；运行期间主要增长的是页面文件；输出每个任务约 15–22 MB（取决于分辨率与图片内容），且**不会自动清理**（`historyLimit` 只控制「最近生成」列表显示几条，不删除旧目录）。
+- **任务结束后会恢复**：Python 推理进程退出后物理内存立即回落；页面文件已分配空间可能暂时保持较大，由 Windows 自行回收（历史峰值使用约 18.8 GB，本机当前已分配约 23.4 GB），这不是插件持续占用。
+
+### 使用建议
+
+- 生成前保存手头工作，尽量关闭浏览器、游戏、剪辑等占内存的程序；**一次只运行一个任务**（两个高清任务并行很可能直接内存不足）。生成期间可以关闭弹窗（任务继续在后台），但不要退出 DSH。
+- **内存 / 显存紧张时优先选快速档**（抠图分辨率 1024，内存压力明显低于高清档的 2048）或先缩小原图再处理（会降低输出分辨率）。大尺寸图的 Real-ESRGAN 上采样阶段对显存要求最高，8 GB 卡上尽量不要再开其他占显存的程序。
+- 如果 C 盘空间紧张，可在 Windows「系统属性 → 高级 → 性能设置 → 高级 → 虚拟内存」把页面文件交给系统自动管理或放到空间更充足的盘；定期清理输出目录和临时文件。**不要**在任务运行时删除 `C:\pagefile.sys` 或任务目录。
+- 若经常处理 4096×2932 这类大图或希望同时做别的事，**32 GB 内存 + 12 GB 以上显存**会更从容（更大配置未实测）；16 GB 内存 + 8 GB 显存可以跑完，但已接近当前流程的上限。
+
+### 运行时体积（2.0 → 2.1）
 
 2.1 在不牺牲主流程功能与画质的前提下，把完整生成式运行时从 **16.37 GB** 降到约 **10.5 GB**（实测 10.52 GB，−35.7%）：
 
 | 项目 | 2.0 | 2.1 | 做法 |
 | --- | ---: | ---: | --- |
-| `venv` | 8.72 GB | **约 5.4 GB** | 删除与 `torch/lib` 重复的 7 个 `nvidia-*` 包（2.34 GB）；ONNX Runtime CUDA 改为加载 `torch/lib`；删除未使用的 OpenCV（0.12 GB）、torch 的 `.lib` / `include` / `__pycache__`（约 1.0 GB） |
-| 模型 | 7.65 GB | **约 5.4 GB** | SDXL UNet 由 fp16 4.9 GB 量化为 int8 2.45 GB，并删除 fp16 副本；其余模型不变 |
+| `venv` | 8.72 GB | **约 5.3 GB** | 删除与 `torch/lib` 重复的 7 个 `nvidia-*` 包（2.34 GB）；ONNX Runtime CUDA 改为加载 `torch/lib`；删除未使用的 OpenCV（0.12 GB）、torch 的 `.lib` / `include` / `__pycache__`（约 1.0 GB） |
+| 模型 | 7.65 GB | **约 5.3 GB** | SDXL UNet 由 fp16 4.9 GB 量化为 int8 2.45 GB，并删除 fp16 副本；其余模型不变 |
 | 合计 | 16.37 GB | **10.52 GB** | 少约 **5.85 GB**；插件代码 / 文档本身不到 1 MB |
 
-- **量化不是“砍功能”**：同一固定种子、同一 2.5MP 生成输入下，int8 与 fp16 输出平均通道差 0.75/255、PSNR **47.9 dB**，肉眼几乎无差别；生成耗时约 +3%，SDXL 显存峰值 5.9 GB → 3.5 GB（3MP int8 实测 3.6 GB）。`scripts/quantize_sdxl.py` 可随时重新量化，`-NoQuantize` 保留 fp16。
+- **量化不是“砍功能”**：同一固定种子、同一 2.5MP 生成输入下，int8 与 fp16 输出平均通道差 0.75/255、PSNR **47.9 dB**，肉眼几乎无差别；生成耗时约 +3%，SDXL 显存峰值 5.9 GB → 3.6 GB（PyTorch 已分配量）。`scripts/quantize_sdxl.py` 可随时重新量化，`-NoQuantize` 保留 fp16。
 - 磁盘收益主要来自“去重复 + 量化”，不是删模型：SDXL 文本编码器、VAE、BiRefNet、ISNet、LaMa 回退、Real-ESRGAN 与分类器都保留，快速 / 高清 / 二次元 / 兼容模式都可用。
-- 运行时内部大小：`runtime/venv` 约 5.38 GB，`runtime/models` 约 5.39 GB（其中 SDXL int8 UNet 2.45 GB，其余约 2.94 GB）。升级脚本会自动完成清理；想手动重做可重新运行 `scripts/setup_runtime.ps1`。
+- 运行时内部大小：`runtime/venv` 约 5.3 GB，`runtime/models` 约 5.3 GB（其中 SDXL int8 UNet 2.45 GB，其余约 2.9 GB）。升级脚本会自动完成清理；想手动重做可重新运行 `scripts/setup_runtime.ps1`。
 
 ## 质量保证
 
@@ -204,8 +241,9 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **自动回退**：生成式引擎不可用时回退 LaMa 兼容模式；SDXL 意外失败时自动跑 LaMa 回退；`engine=classic` 可强制兼容模式。
 - **可复现**：固定 seed `20261219`；`meta.json` 记录 int8 / fp16 精度、生成尺寸、色差协调与羽化参数。
 
-### 已知限制（请先读）
+### 注意事项与已知限制（请先读）
 
+- **资源占用很高（正常现象）**：生成时 16 GB 内存会接近占满、GPU 利用率偏低、大图显存接近 8 GB；硬盘也可能因 Windows 页面文件 / 输出累积而吃紧。**这不是卡死或内存泄漏**，任务结束后会释放。详见[资源占用与注意事项](#资源占用与注意事项)。
 - **背景是 AI 推断，不是真实找回**。2.1 能依据可见的同类场景生成清晰、色调一致的纹理，但不能还原照片里本来不存在的真实内容；人物占画面越大 / 背景越独特，越需要背景描述并人工检查。
 - **2.1 解决的是清晰度与主要伪影，不保证每个场景都“像原图”**：SDXL 仍可能生成与可见背景风格略有差异的云层、浪型或建筑细节；二次元通用底座不等于原画师的笔触，提示词越具体越可控。
 - **极大遮挡仍更难**：> 48% 且无背景描述时，模型需要凭空决定大块内容；建议填写场景描述并检查结果。
@@ -266,6 +304,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - 真人高清（2400×3595，自动识别）：**4 分 44 秒**；生成 1408×2112（2.97MP，int8）→ Real-ESRGAN ×2 到 2816×4224 → 缩回 2400×3595；SDXL 峰值显存 3611 MB；遮罩外 6,760,780 像素零改动，人物层 RGB 最大差 0。
 - 二次元高清（4096×2932，手动 anime，提示词“蓝天、白云、海平线、平静的海面”）：**4 分 58 秒**；生成 2048×1472（3.01MP，int8）→ Real-ESRGAN ×2 到 4096×2944 → 缩回 4096×2932；峰值显存 3625 MB；遮罩外 5,776,964 像素零改动，人物层 RGB 最大差 0。
 - int8 对照：同种子 2.5MP 动漫生成，int8 与 fp16 平均像素差 0.75/255、PSNR 47.9 dB；fp16 峰值显存约 5.9 GB → int8 约 3.5 GB。
+- **资源占用实测**（4096×2932 二次元高清，1 秒采样）：系统物理内存峰值 15.8 / 15.8 GB（100%，最低可用约 7 MB），提交内存峰值 39.0 GB；GPU 整次平均利用率 44%，SDXL 去噪时 100%；`nvidia-smi` 显存峰值 7.80 / 8.15 GB（Real-ESRGAN 阶段，SDXL 阶段 5.46 GB）；C 盘页面文件已分配 23.1 → 23.4 GB；任务结束后物理内存回落至 5.5 GB。详见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 - 独立清晰度复算（遮罩核心区拉普拉斯方差）：真人 10.98 → **31.56**，动漫 2.28 → **12.76**（2.1 约为 2.0 的 2.9× / 5.6×）。
 - HTTP API 端到端：health（含 int8 就绪）→ fast 真人任务 → 轮询完成 → 列表 → 三个预览资源 → ZIP / 人物层下载 → 取消第二个任务；**通过**（结果与耗时见验证记录）。
 - 手动在 Windows 上检查了 2.1 的预览图、100% 边界裁剪和二次元天空裁剪；**UI 截图级验收仍未完成**（执行环境无法访问 DSH 窗口截图）；已通过槽位注册、Client 模块 smoke test、HTTP API E2E 与 Host 工具注册检查验证接口链路。
@@ -304,7 +343,7 @@ dsh-depth-wallpaper/
 
 ## English overview
 
-**Depth Wallpaper 2.1** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. Version 2.1 removes the 2.0 ghost-person silhouette, LaMa smears, blurry 1 MP upscaling and visible boundary jumps, and shrinks the complete runtime from about 16.4 GB to 10.5 GB. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
+**Depth Wallpaper 2.1** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. Version 2.1 removes the 2.0 ghost-person silhouette, LaMa smears, blurry 1 MP upscaling and visible boundary jumps, and shrinks the complete runtime from about 16.4 GB to 10.5 GB. No image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. **Heads-up — this is expected:** generation is heavy on RAM and CPU (physical memory can be nearly full on a 16 GB machine and Windows may grow its page file), GPU utilisation is low by design (matting runs on the CPU and SDXL uses CPU offload), VRAM peaks at about 3.2–3.6 GB for SDXL and up to about 7.8 GB during the 12 MP Real-ESRGAN upscale on large images, and the full runtime takes about 10.5 GB of disk. Old outputs are not deleted automatically. Measurements are in the resource section above. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See Chinese sections above for details and limitations.
 
 ## 贡献者 / Contributors
 

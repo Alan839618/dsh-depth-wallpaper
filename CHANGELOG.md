@@ -1,5 +1,17 @@
 # Changelog
 
+## 未发布（main）
+
+### Added
+
+- **反馈路径**：插件弹窗 / 设置页底部「反馈问题」链接；GitHub Issue Forms（Bug report / Feature request）、Discussions 与 `SECURITY.md` 私密漏洞报告流程。
+- **仓库安全设置**：开启 Dependabot alerts / security updates、CodeQL 默认配置、Private Vulnerability Reporting，并新增 `main` 分支与 release tag 保护规则集（记录见 `docs/VERIFICATION.md`）。
+- **资源占用实测**：在 4096×2932 二次元高清运行中以 1 秒间隔采样内存、提交内存、GPU、显存、页面文件与磁盘空间，记录在 `docs/VERIFICATION.md`。
+
+### Changed
+
+- **插件介绍、弹窗提示与 README 新增「资源占用与注意事项」**：说明高清档抠图阶段的 CPU / 内存峰值、GPU 利用率偏低的原因、SDXL 与 Real-ESRGAN 两个阶段的显存峰值、页面文件与硬盘占用、输出不会自动清理，并给出使用建议；插件管理器描述与 `depth_wallpaper` 工具说明同步补充提示。
+
 ## 2.1.0 — 2026-12-21
 
 ### Fixed

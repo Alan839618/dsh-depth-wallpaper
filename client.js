@@ -64,6 +64,7 @@ window.__ModuleLoader__.load({
       runningCancel: '取消任务',
       cancelling: '正在取消…',
       runningTip: '高清重建约 5–8 分钟，快速重建约 2.5–4 分钟（首次加载模型会稍慢）。请保持应用运行，关闭窗口不会丢失任务。',
+      runningResource: '生成时内存和 CPU 占用会明显升高（16 GB 内存实测可能接近占满；大图的显存也可能接近 8 GB），GPU 利用率偏低属正常现象；请不要同时运行第二个任务，也暂时不要关闭 DSH。',
       doneTitle: '两层图片已生成',
       doneSubtitle: '{w} × {h} · {quality} · {subject} · 用时 {time}',
       fgTitle: '人物层',
@@ -96,6 +97,10 @@ window.__ModuleLoader__.load({
       footerLocal: '全部计算在本机完成，照片不会上传到网络。',
       feedbackLink: '反馈问题',
       feedbackAria: '在 GitHub 上反馈问题或建议（在新窗口打开）',
+      resourceTitle: '资源占用提示（正常现象）',
+      resourceRam: '内存 / CPU：生成时占用会明显升高，16 GB 内存实测会接近占满（高清档 CPU 抠图阶段最明显）；请先关闭其他占内存的程序，不要同时运行多个任务。',
+      resourceGpu: 'GPU / 显存：GPU 利用率偏低是正常的（人物抠图在 CPU 上跑，SDXL 用 CPU offload 按需加载）；SDXL 显存峰值约 3.2–3.6 GB，大图上采样阶段 nvidia-smi 可能显示约 7.8 GB（8 GB 卡接近占满但能完成）。',
+      resourceDisk: '硬盘：完整运行时约占 10.5 GB；内存紧张时 Windows 页面文件（虚拟内存）会临时变大，首次安装 / 量化也会额外占用；历史输出不会自动清理，可定期删除旧任务目录。',
       qualityHighShort: '高清重建',
       qualityFastShort: '快速重建',
       badgeGen: '2.1 · 高分辨率场景重建',
@@ -156,6 +161,7 @@ window.__ModuleLoader__.load({
       runningCancel: 'Cancel job',
       cancelling: 'Cancelling…',
       runningTip: 'High-quality rebuild takes about 5–8 minutes; fast about 2.5–4 minutes (the first model load adds a little time). Keep the app running — closing the window does not lose the job.',
+      runningResource: 'Memory and CPU use rise sharply during a run (on a 16 GB machine memory can be nearly full, and VRAM can approach 8 GB on large images), and low GPU utilisation is expected. Do not start a second job at the same time or close DSH while it runs.',
       doneTitle: 'Both layers are ready',
       doneSubtitle: '{w} × {h} · {quality} · {subject} · {time}',
       fgTitle: 'Person layer',
@@ -188,6 +194,10 @@ window.__ModuleLoader__.load({
       footerLocal: 'Everything runs locally on this computer. Photos are never uploaded to the internet.',
       feedbackLink: 'Feedback',
       feedbackAria: 'Report a problem or suggest an improvement on GitHub (opens in a new tab)',
+      resourceTitle: 'Resource use (this is expected)',
+      resourceRam: 'RAM / CPU: use rises sharply during a run — on a 16 GB machine memory can be nearly full (worst during the high-quality CPU matte). Close other memory-heavy apps and do not run several jobs at once.',
+      resourceGpu: 'GPU / VRAM: low GPU utilisation is normal (matting runs on the CPU and SDXL uses CPU offload). SDXL peaks at about 3.2–3.6 GB; the upscale stage for large images can show about 7.8 GB in nvidia-smi, nearly filling an 8 GB card (it completes in our tests).',
+      resourceDisk: 'Disk: the full runtime is about 10.5 GB. When RAM is tight Windows may grow its page file (virtual memory); the first install / quantization also needs temporary space. Old results are not deleted automatically — remove old job folders when needed.',
       qualityHighShort: 'High-quality rebuild',
       qualityFastShort: 'Fast rebuild',
       badgeGen: '2.1 · high-resolution scene rebuild',
@@ -363,6 +373,12 @@ window.__ModuleLoader__.load({
 .dw-notice { display:flex; align-items:flex-start; gap:8px; margin-bottom:12px; padding:9px 11px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:1.6; }
 .dw-notice-error { border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-label-primary); }
 .dw-notice-warn { border-color:var(--dsw-alias-state-warn-primary); }
+.dw-resource { display:flex; align-items:flex-start; gap:8px; margin:0 0 14px; padding:10px 12px; border:1px solid var(--dsw-alias-border-l1); border-left:3px solid var(--dsw-alias-state-warn-primary); border-radius:10px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:1.6; }
+.dw-resource-icon { flex:none; margin-top:2px; color:var(--dsw-alias-state-warn-primary); }
+.dw-resource-main { min-width:0; flex:1; }
+.dw-resource-title { margin:0 0 3px; font-size:12.5px; font-weight:600; color:var(--dsw-alias-label-primary); }
+.dw-resource-list { margin:0; padding-left:16px; }
+.dw-resource-list li { margin:1px 0; }
 .dw-spinner { width:42px; height:42px; border:3px solid var(--dsw-alias-border-l1); border-top-color:var(--dsw-alias-brand-primary); border-radius:50%; animation:dw-spin 1s linear infinite; }
 .dw-spinner-sm { width:15px; height:15px; border-width:2px; }
 @keyframes dw-spin { to { transform:rotate(360deg); } }
@@ -381,6 +397,7 @@ window.__ModuleLoader__.load({
 .dw-step-title { margin-top:7px; font-size:13px; font-weight:600; }
 .dw-step-desc { margin-top:3px; font-size:12px; line-height:1.45; color:var(--dsw-alias-label-secondary); }
 .dw-tip { max-width:560px; margin:0 auto 15px; font-size:12px; line-height:1.6; color:var(--dsw-alias-label-secondary); }
+.dw-tip-resource { max-width:620px; margin-top:-6px; color:var(--dsw-alias-label-primary); }
 .dw-done-head { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
 .dw-done-status { display:flex; align-items:center; gap:8px; margin:0; font-size:15px; font-weight:600; color:var(--dsw-alias-label-primary); }
 .dw-done-check { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:var(--dsw-alias-state-success-primary); color:var(--dsw-alias-bg-base); flex:none; }
@@ -511,10 +528,39 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M5.3 7V5.1a2.7 2.7 0 015.4 0V7' }),
       );
     }
+    function InfoIcon() {
+      return h(
+        'svg',
+        { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('circle', { cx: 8, cy: 8, r: 6.2 }),
+        h('path', { d: 'M8 7.2v3.8' }),
+        h('circle', { cx: 8, cy: 5, r: 0.55, fill: 'currentColor', stroke: 'none' }),
+      );
+    }
 
     // -----------------------------------------------------------------------
     // 小组件
     // -----------------------------------------------------------------------
+    function ResourceNotice({ t }) {
+      return h(
+        'div',
+        { className: 'dw-resource', role: 'note', 'aria-label': t('resourceTitle') },
+        h('span', { className: 'dw-resource-icon' }, h(InfoIcon)),
+        h(
+          'div',
+          { className: 'dw-resource-main' },
+          h('p', { className: 'dw-resource-title' }, t('resourceTitle')),
+          h(
+            'ul',
+            { className: 'dw-resource-list' },
+            h('li', null, t('resourceRam')),
+            h('li', null, t('resourceGpu')),
+            h('li', null, t('resourceDisk')),
+          ),
+        ),
+      );
+    }
+
     function QualityPicker({ t, quality, onChange }) {
       const options = [
         { id: 'high', title: t('qualityHigh'), badge: t('qualityHighBadge'), desc: t('qualityHighDesc'), time: t('qualityHighTime') },
@@ -1244,6 +1290,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
               h('p', { className: 'dw-tip' }, t('runningTip')),
+              h('p', { className: 'dw-tip dw-tip-resource' }, t('runningResource')),
               h(
                 'div',
                 { className: 'dw-actions' },
@@ -1258,6 +1305,7 @@ window.__ModuleLoader__.load({
           null,
           envNotice,
           errorNotice,
+          h(ResourceNotice, { t }),
           h(
             'div',
             { className: 'dw-selected-layout' },
@@ -1312,6 +1360,7 @@ window.__ModuleLoader__.load({
           ),
           envNotice,
           errorNotice,
+          h(ResourceNotice, { t }),
           h(
             'div',
             {
