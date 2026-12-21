@@ -6,6 +6,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useRef } = React;
     const NS = '@local/dsh-depth-wallpaper';
     const API = '/dsh-depth-wallpaper/api';
+    const FEEDBACK_URL = 'https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose';
 
     // -----------------------------------------------------------------------
     // 文案：通过 Client locale 服务注册；绑定失败时回退到本地字典。
@@ -93,6 +94,8 @@ window.__ModuleLoader__.load({
       errorFileSize: '图片超过了 {mb} MB 的大小限制。',
       errorRead: '无法读取这张图片，请换一张再试。',
       footerLocal: '全部计算在本机完成，照片不会上传到网络。',
+      feedbackLink: '反馈问题',
+      feedbackAria: '在 GitHub 上反馈问题或建议（在新窗口打开）',
       qualityHighShort: '高清重建',
       qualityFastShort: '快速重建',
       badgeGen: '2.1 · 高分辨率场景重建',
@@ -183,6 +186,8 @@ window.__ModuleLoader__.load({
       errorFileSize: 'This photo exceeds the {mb} MB limit.',
       errorRead: 'This image could not be read. Try another one.',
       footerLocal: 'Everything runs locally on this computer. Photos are never uploaded to the internet.',
+      feedbackLink: 'Feedback',
+      feedbackAria: 'Report a problem or suggest an improvement on GitHub (opens in a new tab)',
       qualityHighShort: 'High-quality rebuild',
       qualityFastShort: 'Fast rebuild',
       badgeGen: '2.1 · high-resolution scene rebuild',
@@ -407,8 +412,11 @@ window.__ModuleLoader__.load({
 .dw-error-text { margin:0 0 16px; max-width:560px; font-size:13px; line-height:1.65; color:var(--dsw-alias-label-secondary); white-space:pre-wrap; word-break:break-word; }
 .dw-cancelled .dw-error-icon { border-color:var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); }
 .dw-link-btn { border:none; background:transparent; padding:0; color:var(--dsw-alias-brand-primary); font:inherit; font-size:12px; text-decoration:underline; cursor:pointer; white-space:nowrap; }
-.dw-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:1.5; }
-.dw-footer-note { display:inline-flex; align-items:center; gap:6px; }
+    .dw-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:1.5; }
+    .dw-footer-note { display:inline-flex; align-items:center; gap:6px; }
+    .dw-footer-links { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .dw-footer-link { color:inherit; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; }
+    .dw-footer-link:hover { color:var(--dsw-alias-label-primary, inherit); }
 .dw-link { color:var(--dsw-alias-brand-primary); text-decoration:none; }
 .dw-link:hover { text-decoration:underline; }
 @media (max-width:720px) {
@@ -756,7 +764,22 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'dw-footer' },
           h('span', { className: 'dw-footer-note' }, h(LockIcon), t('footerLocal')),
-          h('span', null, t('badgeRes')),
+          h(
+            'span',
+            { className: 'dw-footer-links' },
+            h('span', null, t('badgeRes')),
+            h(
+              'a',
+              {
+                className: 'dw-footer-link',
+                href: FEEDBACK_URL,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                'aria-label': t('feedbackAria'),
+              },
+              t('feedbackLink'),
+            ),
+          ),
         ),
       );
     }
@@ -1121,7 +1144,22 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'dw-footer' },
         h('span', { className: 'dw-footer-note' }, h(LockIcon), t('footerLocal')),
-        h('span', null, t('badgeRes')),
+        h(
+          'span',
+          { className: 'dw-footer-links' },
+          h('span', null, t('badgeRes')),
+          h(
+            'a',
+            {
+              className: 'dw-footer-link',
+              href: FEEDBACK_URL,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              'aria-label': t('feedbackAria'),
+            },
+            t('feedbackLink'),
+          ),
+        ),
       );
 
       let content = null;

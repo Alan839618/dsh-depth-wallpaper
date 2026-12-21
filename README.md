@@ -7,6 +7,8 @@
 
 所有推理都在本机离线完成，图片不会上传到网络。适用于 **DeepSeek Harness (DSH) 0.3.0-rc.4+**，Windows 10/11。
 
+> **反馈与安全**：遇到 Bug、兼容性问题或想提新功能，请到 [GitHub Issues](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（插件弹窗底部也有「反馈问题」入口）；使用问题、心得与作品可以发到 [Discussions](https://github.com/Alan839618/dsh-depth-wallpaper/discussions)。**发现安全漏洞请不要公开提交 Issue**，请使用 [私密漏洞报告](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)，详见 [SECURITY.md](SECURITY.md)。
+
 ## 2.1 升级了什么（相对 2.0 速览）
 
 | 方面 | 2.0 | 2.1 的升级 |
@@ -238,6 +240,25 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - 安装时需要联网下载依赖与模型；运行时（推理、API、工具）**全部在本机离线完成**，不向任何外部服务发送图片或提示词。
 - 输出文件保存在本机输出目录；卸载或删除插件目录即可清除运行时与模型。
 
+## 反馈与安全
+
+### 反馈路径
+
+| 你想做什么 | 去哪里 |
+| --- | --- |
+| 报告 Bug / 安装失败 / 兼容性问题 | [新建 Bug Issue](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（选择「🐞 问题反馈 / Bug report」模板）；插件弹窗底部也有「反馈问题」链接 |
+| 提功能建议 / 性能或算法改进 | [新建 Feature Issue](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（「✨ 功能建议 / Feature request」模板） |
+| 安装求助、使用交流、作品展示 | [GitHub Discussions](https://github.com/Alan839618/dsh-depth-wallpaper/discussions) |
+| **报告安全漏洞** | [Private Vulnerability Reporting](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)（仓库 **Security → Report a vulnerability**），**不要公开提交 Issue** |
+| 查看已知安全问题 / 支持范围 | [SECURITY.md](SECURITY.md) 与仓库的 **Security → Advisories** |
+
+### 安全与漏洞报告
+
+- 详细报告范围、隐私要求和处理说明见 [`SECURITY.md`](SECURITY.md)。
+- 请不要在公开 Issue 中粘贴真实私人照片、GitHub / API 访问令牌、密码或未脱敏的个人路径；诊断日志（`meta.json` / `pipeline.log`）请先脱敏。
+- 仓库已开启：**Secret Scanning + Push Protection、Dependabot alerts 与安全更新、CodeQL Code Scanning（默认配置）、Private Vulnerability Reporting、main 分支保护与 release tag 保护规则集**；Actions 默认 `GITHUB_TOKEN` 权限为只读。核查记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) 的「安全设置核查」。
+- 这是一个个人维护项目，不提供固定 SLA；安全问题会优先确认。
+
 ## 验证摘要
 
 详细数据、硬件环境、校验命令和失败 / 限制记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
@@ -269,6 +290,8 @@ dsh-depth-wallpaper/
 │  ├─ preview.png            2.1 功能预览（Pexels 样图，Pexels License）
 │  ├─ THIRD_PARTY.md         第三方许可
 │  └─ VERIFICATION.md        验证记录
+├─ .github/ISSUE_TEMPLATE/   Bug / Feature 反馈表单与安全报告入口
+├─ SECURITY.md               安全策略、支持版本与私密漏洞报告流程
 ├─ CHANGELOG.md
 ├─ README.md
 └─ LICENSE

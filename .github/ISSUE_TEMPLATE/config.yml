@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 使用问题与交流（Discussions）
+    url: https://github.com/Alan839618/dsh-depth-wallpaper/discussions
+    about: 安装求助、使用心得、作品展示或开放讨论，请到这里。
+  - name: 🔐 私密报告安全漏洞
+    url: https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new
+    about: 请勿在公开 Issue 中披露安全漏洞细节；私密报告仅维护者可见。

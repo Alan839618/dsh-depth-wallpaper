@@ -115,6 +115,31 @@
 - **Host 工具**：`depth_wallpaper` 注册成功；参数与 2.0 完全兼容（新增无必填项）。2.1 的本轮运行使用与工具相同的 `startJob` / Python 流水线经 HTTP 端到端验证；2.0 阶段已实际调用过 `depth_wallpaper` 工具。
 - **UI 截图级验收**：**未完成**。执行环境禁用了审批，Computer Use 访问 DSH 窗口的申请超时，因此没有自动截图来验证像素布局、深 / 浅主题对比度和触屏手感。若界面有显示问题，请先刷新页面 / 重开 DSH，并提交截图或 issue。
 
+## 安全设置核查（2026-12-21）
+
+通过 GitHub REST API（维护者账号 `Alan839618`）检查仓库 `Alan839618/dsh-depth-wallpaper` 的安全与反馈配置：
+
+| 项目 | 检查前 | 处理后 |
+| --- | --- | --- |
+| Secret Scanning | ✅ enabled | ✅ enabled |
+| Secret Scanning Push Protection | ✅ enabled | ✅ enabled |
+| Dependabot alerts | ❌ disabled（`/vulnerability-alerts` 404） | ✅ enabled（PUT 204；`/dependabot/alerts` 200，当前 0 条） |
+| Dependabot security updates | ❌ disabled | ✅ enabled |
+| Secret Scanning non-provider patterns | ❌ disabled | ⚠️ 仍为 disabled：PATCH 返回 200 但状态未变，当前账号 / 仓库类型无法通过 API 开启 |
+| Secret Scanning validity checks | ❌ disabled | ⚠️ 仍为 disabled：同上 |
+| Code Scanning（CodeQL 默认配置） | ❌ not-configured | ✅ configured（自动识别 javascript / typescript / python，weekly；首次 **CodeQL Setup** 运行成功，JS/TS 与 Python 分析均 0 条告警，见 [run 50760741765](https://github.com/Alan839618/dsh-depth-wallpaper/actions/runs/50760741765)） |
+| Private Vulnerability Reporting | ❌ disabled | ✅ enabled（PUT 204；GET `enabled=true`） |
+| Discussions | ❌ disabled | ✅ enabled |
+| `main` 分支保护 | ❌ 无 ruleset / protection（404） | ✅ 规则集 `Protect main branch`（id 30102351）：block deletion、non-fast-forward、required linear history |
+| Release tags 保护 | ❌ 无 | ✅ 规则集 `Protect release tags`（id 30102357）：`refs/tags/v*` block deletion、non-fast-forward |
+| Actions 默认 `GITHUB_TOKEN` 权限 | ✅ read（已最小权限） | ✅ read；未授予创建 / 批准 PR 权限 |
+| 协作者 / Deploy keys / Webhooks | 仅 `Alan839618`；无 deploy key | 保持 |
+
+- **反馈路径**：README 顶部与「反馈与安全」章节、插件弹窗 / 设置页底部「反馈问题」链接、GitHub Issue Forms（Bug / Feature）与 Discussions、Security 私密报告入口；新增 `SECURITY.md` 说明支持版本、报告范围与隐私要求。
+- **未能在仓库级开启 / 需账号级确认**：Secret Scanning 的 non-provider patterns 与 validity checks（见上）；账号双因素认证（2FA）属于账号设置，仓库 API 无法检查，建议维护者在 GitHub 账号 Settings → Password and authentication 中确认已开启。
+- **后续可加强的代码 / 供应链项**：模型下载当前为 HTTPS + 文件大小阈值，没有固定 SHA-256 清单校验；如需要可加 `models.sha256` 清单并在 `setup_runtime.ps1` 下载后校验（7GB 级哈希约需数十秒）。Dependabot version updates 需要依赖清单（当前 Python 依赖由 setup 脚本直接安装、无 requirements.txt），未额外引入。
+- 本次仅开启上述仓库设置与文档 / 反馈入口，没有修改模型权重、运行时依赖版本或用户数据。
+
 ## 复现方式
 
 1. 按 `README.md` 安装并完成 `scripts/setup_runtime.ps1`；确认 `runtime/models/sdxl-inpaint/unet-int8/diffusion_pytorch_model.safetensors` 存在，`unet/` 已删除。

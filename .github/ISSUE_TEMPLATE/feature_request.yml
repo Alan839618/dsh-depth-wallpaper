@@ -1,0 +1,32 @@
+name: ✨ 功能建议 / Feature request
+description: 新功能、体验改进或算法 / 性能建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出建议。请描述使用场景和希望解决的问题；如果是安全漏洞，请使用 [私密漏洞报告](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 你现在的使用场景、遇到的限制或痛点
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的功能 / 改进
+      description: 你希望插件怎么表现？可以给出界面、参数或输出示例
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 相关图片类型（真人 / 二次元）、档位、硬件、耗时或参考项目
