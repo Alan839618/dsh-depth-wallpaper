@@ -1090,6 +1090,8 @@ def main() -> int:
     parser.add_argument("--prompt", default="")
     parser.add_argument("--engine", choices=["auto", "generative", "classic"], default="auto")
     parser.add_argument("--original-name", default="")
+    # 仅用于调试 / 人工修复：复用一张与原图同尺寸的灰度 alpha（0-255），跳过抠图模型。
+    parser.add_argument("--alpha-file", default="")
     args = parser.parse_args()
 
     if ort is None:
@@ -1133,19 +1135,31 @@ def main() -> int:
         warnings.extend(engine_warnings)
 
         # 2) 人物蒙版
-        if matte_kind == "isnet":
-            alpha_img, matte_device, matte_cost = run_isnet_anime(im, matte_path)
+        precomputed_alpha = args.alpha_file.strip()
+        if precomputed_alpha:
+            progress("matte_load", 0.04, "正在读取已有的人物蒙版（调试 / 人工修复）…")
+            alpha_img = Image.open(precomputed_alpha).convert("L")
+            if alpha_img.size != (w, h):
+                raise PipelineError(f"alpha 尺寸 {alpha_img.size} 与原图 {w}×{h} 不一致。")
+            matte_device = "precomputed"
+            matte_label = "人工修复 alpha（局部二次抠图）"
+            matte_cost = 0.0
+            anime_support_dropped = 0
+            log(f"matte: using precomputed alpha {precomputed_alpha}")
         else:
-            alpha_img, matte_device, matte_cost = run_birefnet(im, args.quality, matte_path, matte_label)
-        anime_support_dropped = 0
-        if subject_resolved == "anime" and matte_kind == "birefnet" and _file_ok(ISNET_MODEL, 50_000_000):
-            # 高清档保留 BiRefNet HR 的发丝细节，再用 ISNet 的二次元主体域去掉背景花丛等误识别。
-            progress("matte_refine", 0.26, "正在用二次元分割模型清理主体之外的误识别区域…")
-            support_img, _, _ = run_isnet_anime(im, ISNET_MODEL, quiet=True)
-            filtered, _kept, anime_support_dropped = filter_alpha_by_support(alpha_img, support_img)
-            alpha_img = filtered
-            if anime_support_dropped:
-                matte_label = matte_label + " + ISNet 主体过滤"
+            if matte_kind == "isnet":
+                alpha_img, matte_device, matte_cost = run_isnet_anime(im, matte_path)
+            else:
+                alpha_img, matte_device, matte_cost = run_birefnet(im, args.quality, matte_path, matte_label)
+            anime_support_dropped = 0
+            if subject_resolved == "anime" and matte_kind == "birefnet" and _file_ok(ISNET_MODEL, 50_000_000):
+                # 高清档保留 BiRefNet HR 的发丝细节，再用 ISNet 的二次元主体域去掉背景花丛等误识别。
+                progress("matte_refine", 0.26, "正在用二次元分割模型清理主体之外的误识别区域…")
+                support_img, _, _ = run_isnet_anime(im, ISNET_MODEL, quiet=True)
+                filtered, _kept, anime_support_dropped = filter_alpha_by_support(alpha_img, support_img)
+                alpha_img = filtered
+                if anime_support_dropped:
+                    matte_label = matte_label + " + ISNet 主体过滤"
         timings["matteMs"] = round(matte_cost)
         progress("matte_done", 0.32, "人物蒙版已生成，正在准备背景重建遮罩…")
 
@@ -1313,6 +1327,7 @@ def main() -> int:
             "subjectInfo": subject_info,
             "matteModel": matte_label,
             "matteDevice": matte_device,
+            "matteSource": "precomputed" if precomputed_alpha else "model",
             "backgroundEngine": background_engine,
             "backgroundModel": (
                 f"{inpaint_model} + {upscaler} + 调和色调协调"

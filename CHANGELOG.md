@@ -7,6 +7,7 @@
 - **反馈路径**：插件弹窗 / 设置页底部「反馈问题」链接；GitHub Issue Forms（Bug report / Feature request）、Discussions 与 `SECURITY.md` 私密漏洞报告流程。
 - **仓库安全设置**：开启 Dependabot alerts / security updates、CodeQL 默认配置、Private Vulnerability Reporting，并新增 `main` 分支与 release tag 保护规则集（记录见 `docs/VERIFICATION.md`）。
 - **资源占用实测**：在 4096×2932 二次元高清运行中以 1 秒间隔采样内存、提交内存、GPU、显存、页面文件与磁盘空间，记录在 `docs/VERIFICATION.md`。
+- **人工修复入口**：`scripts/pipeline.py` 新增 `--alpha-file` 参数，可复用同尺寸灰度 alpha 重新生成背景与合成结果（用于局部重抠后的修复；不影响默认流程）。
 
 ### Changed
 
