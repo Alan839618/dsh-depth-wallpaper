@@ -4,8 +4,9 @@
 
 | 版本 | 是否接收安全修复 |
 | --- | --- |
-| 2.1.x | ✅ 支持 |
-| 2.0.x 及更早 | ❌ 不再支持，请升级到 2.1.x |
+| 2.4.x | ✅ 支持 |
+| 2.3.x | ✅ 支持 |
+| 2.2.x 及更早 | ❌ 不再支持，请升级到 2.4.x |
 
 ## 报告安全漏洞（请勿公开提交）
 
@@ -59,4 +60,4 @@
 Please report security issues privately through GitHub Private Vulnerability Reporting:
 **https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new**
 
-Do **not** open a public issue, PR, or discussion for vulnerabilities, and do not include real private photos, tokens, or unredacted personal paths. Supported versions: 2.1.x. This is a personal project without a fixed SLA. Out of scope: quality / accuracy complaints about model outputs, upstream dependency vulnerabilities (report upstream), and attacks requiring an already-compromised local account. The plugin runs entirely locally; only the one-time setup downloads dependencies and model weights. Model downloads currently verify HTTPS and file size, not a pinned SHA-256 manifest.
+Do **not** open a public issue, PR, or discussion for vulnerabilities, and do not include real private photos, tokens, or unredacted personal paths. Supported versions: 2.4.x (and 2.3.x). This is a personal project without a fixed SLA. Out of scope: quality / accuracy complaints about model outputs, upstream dependency vulnerabilities (report upstream), and attacks requiring an already-compromised local account. The plugin runs entirely locally; only the one-time setup downloads dependencies and model weights. Model downloads currently verify HTTPS and file size, not a pinned SHA-256 manifest.

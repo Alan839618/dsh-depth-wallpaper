@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.3 双层图片生成流水线。
+"""景深壁纸 2.4 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -19,6 +19,12 @@
     背景描述时，把这些标签作为 SDXL 提示词，让背景补全遵循原图可见的场景逻辑。
   - 背景清理区可略大于人物 alpha（把紧贴人物的高置信服饰残片也交给 SDXL 重画），
     避免 SDXL 把残片当成参考、把背景继续补成衣服。
+
+2.4 二次元服饰 / 饰品补全与透明通道校验：
+  - 在不擦除已抠好的发丝 / 半透明边缘的前提下，把紧贴人物、ISNet 有支持、
+    颜色偏浅或低饱和的漏抠衣料、纱摆、花饰、流苏并入 alpha（只加不擦）；
+  - 输出后重新打开 foreground.png 与 ZIP 内的 foreground.png，校验 RGBA 模式、
+    alpha 0..255 且含全透明像素；meta 记录透明 / 半透明 / 不透明占比。
 
 2.1 背景流程（2.2 沿用）：
   - 干净底色引导：用人物周围可见背景做行插值，得到不含人影的低频引导图；
@@ -41,6 +47,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import io
 import json
 import math
 import os
@@ -647,6 +654,109 @@ def refine_anime_alpha(
         f"gateD={gate_d} extraMask={float(extra.mean()):.4f} {info['seconds']}s"
     )
     return out, extra, info
+
+
+# ---------------------------------------------------------------------------
+# 二次元服饰 / 饰品补全（2.4）
+# ---------------------------------------------------------------------------
+def rescue_anime_costume(
+    im: Image.Image,
+    alpha_img: Image.Image,
+    isnet_img: Image.Image,
+    enabled: bool = True,
+) -> tuple[Image.Image, dict]:
+    """把紧邻人物、被 ISNet 认定为人物、但 BiRefNet 漏掉的浅色服饰/饰品补回 alpha。
+
+    2.2 的 refine 只在 ISNet 面积 >= BiRefNet × 1.30 时触发，并用 90px 距离门控
+    把 ISNet 的高置信区域并回来；但白色衣带、纱摆、花饰与流苏的 ISNet 置信度
+    常落在 0.45~0.7，过不了 0.6 的门槛，而且 90px 的距离也不足以覆盖长衣摆。
+
+    2.4 在不改动既有前景（只加不擦）的前提下做一次「服饰补全」：
+      * 候选像素必须同时满足：ISNet > 0.45、距离当前 alpha ≤ 0.17×短边
+        （上限 320px）、颜色偏浅或低饱和（Luma ≥ 150 或 Saturation ≤ 0.30）。
+        浅色/低饱和门控主要找白色衣料、纱、花饰、珍珠类饰品，同时避免把
+        旁边饱和的青/绿色背景道具（靠垫、玩偶、沙发）整块吞进来。
+      * 只填补合并后内部的小孔（≤ 2500px），保留手臂/发丝之间真正透出背景的
+        大孔洞；对最终 mask 做 1px 高斯柔化，再与原 alpha 取最大值，保证
+        2.2/2.3 已经抠好的发丝与半透明边缘一个像素都不会被擦掉。
+      * 扩张总面积超过画面 20% 时视为异常并放弃，防止把大面积浅色背景吃掉。
+
+    返回 (新 alpha 或原 alpha, 诊断信息)。该步骤针对插画里的白色衣带/纱摆/
+    饰品/流苏，属于启发式补全；无法保证找回每一片轻纱，也可能把紧贴人物的
+    浅色道具算进来，界面上会如实提示。
+    """
+    w, h = im.size
+    a = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0
+    isn = np.asarray(isnet_img.convert("L"), dtype=np.float32) / 255.0
+    base = a > 0.5
+    info: dict = {
+        "enabled": bool(enabled),
+        "triggered": False,
+        "gatePx": 0,
+        "isnetThreshold": 0.45,
+        "lightLuma": 150,
+        "maxSaturation": 0.30,
+    }
+    if not enabled or not base.any():
+        return alpha_img, info
+    t0 = time.perf_counter()
+
+    short = min(w, h)
+    gate = int(np.clip(round(0.17 * short), 48, 320))
+    info["gatePx"] = gate
+    dist = ndimage.distance_transform_edt(~base)
+
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float32)
+    mx = rgb.max(axis=2)
+    mn = rgb.min(axis=2)
+    luma = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    sat = (mx - mn) / np.maximum(mx, 1.0)
+    light = (luma >= 150.0) | (sat <= 0.30)
+
+    cand = (isn > 0.45) & (dist <= gate) & light & ~base
+    if not cand.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    merged = base | cand
+    # 只填小孔（衣料上的印花、饰品镂空、丝线间隙），不填手臂/发丝之间透出背景的大孔。
+    filled = ndimage.binary_fill_holes(merged)
+    holes = filled & ~merged
+    lab, n = ndimage.label(holes)
+    hole_pixels = 0
+    if n:
+        sizes = np.bincount(lab.ravel(), minlength=n + 1)
+        keep = np.zeros(n + 1, dtype=bool)
+        for cid in range(1, n + 1):
+            if sizes[cid] <= 2500:
+                keep[cid] = True
+        kept = keep[lab]
+        hole_pixels = int(kept.sum())
+        merged = merged | kept
+
+    soft = ndimage.gaussian_filter(merged.astype(np.float32), sigma=1.0)
+    soft = np.clip((soft - 0.20) / 0.60, 0.0, 1.0)
+    out = np.maximum(a, soft)
+    added_cov = float((out > 0.5).mean() - base.mean())
+    info.update(
+        {
+            "addedCoverage": round(added_cov, 4),
+            "filledHolePixels": hole_pixels,
+            "seconds": round(time.perf_counter() - t0, 2),
+        }
+    )
+    # 正常补全通常在 0.5%~15%；超过 20% 说明连浅色背景一起吞了，宁可回退。
+    if added_cov < 0.0005 or added_cov > 0.20:
+        log(f"anime costume rescue skipped: added={added_cov:.4f} gate={gate}")
+        return alpha_img, info
+
+    info["triggered"] = True
+    out_img = Image.fromarray(np.clip(out * 255.0, 0, 255).round().astype(np.uint8), "L")
+    log(
+        f"anime costume rescue: base={base.mean():.4f} +{added_cov:.4f} "
+        f"gate={gate} holePx={hole_pixels} {info['seconds']}s"
+    )
+    return out_img, info
 
 
 # ---------------------------------------------------------------------------
@@ -1400,28 +1510,40 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.3）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.4）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
             f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
-            "二次元增强（2.2）：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；",
+            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4 还会补全",
+            "    紧贴人物的白色衣带、纱摆、花饰、流苏等浅色服饰 / 饰品（只加不擦，不改已抠好的发丝）。",
             "    未填写背景描述时，会自动识别可见背景里的场景元素（樱花、窗、沙发…）来约束补全。",
             "",
-            "foreground.png —— 人物层：RGBA PNG，只有人物，背景透明。",
+            "foreground.png —— 人物层：RGBA PNG，只有人物与服饰 / 饰品，透明区 alpha=0。",
             "background.png —— 场景层：RGB PNG，完整背景，原人物位置已由 AI 重建。",
             "",
+            "透明通道说明（重要）：",
+            "  foreground.png 是带 alpha 透明通道的 RGBA PNG：背景区 alpha=0（全透明），",
+            "  不是白底图片。Windows 照片 / 部分相册 / 部分看图软件会用白色（或黑色）垫底显示",
+            "  透明区，这只是预览效果；不要把预览截图当作人物层。",
+            "  · 传到手机：把 layers.zip 作为“文件”发送（微信 / QQ 请用“文件”而不是“图片”），",
+            "    在手机文件管理里解压；经图片发送、相册二次保存、转 JPG 都会丢失透明通道并变成白底。",
+            "  · 设置壁纸：打开支持双层壁纸的小米主题（如「AP14 超级景深」等），在「插入壁纸 →",
+            "    上层壁纸 / 前景壁纸」里用“文件管理”选择 foreground.png；下层 / 背景选择 background.png。",
+            "  · 若上层显示白底或把下层盖住：多半是该入口把 PNG 当普通图片 / 转成了 JPG；请改用",
+            "    “文件管理”选择原始 .png，并在电脑上确认文件后缀仍为 .png。",
+            "",
             "使用提示：",
-            "1. 在小米手机相册 / 主题壁纸里使用「景深效果」或支持双层壁纸的工具时，",
-            "   把 foreground.png 作为前景/人物层，background.png 作为背景/场景层。",
+            "1. 在支持双层壁纸的小米主题里使用「插入壁纸 / 景深效果」时，",
+            "   把 foreground.png 作为前景/上层人物层，background.png 作为背景/下层场景层。",
             "2. 两张图保持原始尺寸，不要单独缩放、裁剪或二次压缩，否则可能对不齐。",
             "3. 景深效果依赖系统版本与具体入口，不同 HyperOS / MIUI 版本的入口名称可能不同。",
             "4. 本插件在本机离线计算；原始图片不会离开这台电脑。",
             "5. 被人物挡住的背景由 SDXL 生成式重建，是合理推断而非真实找回；",
             "   人物占画面比例越大，越需要检查场景层是否符合预期，可在界面里填写背景描述重试。",
-            "6. 2.1 起背景以 2.5–3MP 生成后再用 Real-ESRGAN ×2 提升到原生级细节；",
+            "6. 背景以 2.5–3MP 生成后再用 Real-ESRGAN ×2 提升到原生级细节；",
             "   12MP 以内的原图可 1:1 覆盖，更大的图片会先得到约 10–12MP 的细节再缩放。",
             "",
             "生成时间：" + datetime.now().isoformat(timespec="seconds"),
@@ -1455,6 +1577,8 @@ def main() -> int:
     # 2.2 二次元增强：默认开启；出问题时可用这两个开关退回 2.1 的抠图 / 通用提示词。
     parser.add_argument("--no-anime-refine", action="store_true")
     parser.add_argument("--no-scene-tags", action="store_true")
+    # 2.4 二次元服饰 / 饰品补全：只对高清档（BiRefNet HR + ISNet 双模型）生效。
+    parser.add_argument("--no-costume-rescue", action="store_true")
     args = parser.parse_args()
 
     if ort is None:
@@ -1544,6 +1668,24 @@ def main() -> int:
                 matte_label = matte_label + " + 局部二次抠图 / 等比构图复核"
                 matte_cost += float(refine_info.get("seconds", 0.0)) * 1000.0
                 log(f"anime refine applied: coverage={refine_info.get('finalCoverage')}")
+
+        # 2.4：二次元服饰 / 饰品补全（只加不擦）。即使 2.2 refine 没触发，只要高清档
+        # 有 ISNet 支持域，也会把紧贴人物的浅色衣带、纱摆、花饰、流苏补回 alpha。
+        costume_info: dict = {"enabled": False, "triggered": False}
+        if (
+            not precomputed_alpha
+            and not args.no_costume_rescue
+            and subject_resolved == "anime"
+            and matte_kind == "birefnet"
+            and support_img is not None
+        ):
+            progress("matte_refine", 0.31, "正在补全二次元人物的服饰、饰品与浅色衣料…")
+            rescued_alpha, costume_info = rescue_anime_costume(im, alpha_img, support_img, enabled=True)
+            if costume_info.get("triggered"):
+                alpha_img = rescued_alpha
+                matte_label = matte_label + " + 服饰 / 饰品补全"
+                matte_cost += float(costume_info.get("seconds", 0.0)) * 1000.0
+                log(f"anime costume rescue applied: +{costume_info.get('addedCoverage')} coverage")
         timings["matteMs"] = round(matte_cost)
         progress("matte_done", 0.32, "人物蒙版已生成，正在准备背景重建遮罩…")
 
@@ -1696,14 +1838,43 @@ def main() -> int:
         save_png(alpha_img, alpha_path, None, "L")
         save_zip(fg_path, bg_path, zip_path, w, h, args.quality, subject_resolved, background_engine, background_prompt)
 
+        # 2.4：ZIP 里那份人物层也要重新打开校验，保证分发出去的包确实是透明 RGBA，
+        # 而不是只校验了磁盘上的单文件。
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                with zf.open("foreground.png") as zfh:
+                    zfg = Image.open(io.BytesIO(zfh.read()))
+                    zfg.load()
+                    if zfg.mode != "RGBA":
+                        raise PipelineError("内部错误：ZIP 内的人物层不是 RGBA PNG，透明背景会丢失。")
+                    z_alpha = np.asarray(zfg.getchannel("A"), dtype=np.uint8)
+                    if not (z_alpha.min() == 0 and z_alpha.max() >= 250):
+                        raise PipelineError("内部错误：ZIP 内的人物层没有有效透明通道。")
+        except PipelineError:
+            raise
+        except Exception as exc:
+            raise PipelineError(f"内部错误：无法校验 ZIP 内的人物层透明通道（{type(exc).__name__}: {exc}）。") from exc
+
         # 6) 输出校验：尺寸、模式、人物 RGB 零改动、遮罩外背景零改动。
         fg_check = Image.open(fg_path)
         bg_check = Image.open(bg_path)
         if fg_check.size != (w, h) or bg_check.size != (w, h):
             raise PipelineError("内部错误：输出层尺寸与原图不一致。")
+        if fg_check.mode != "RGBA":
+            raise PipelineError("内部错误：人物层不是 RGBA PNG，透明背景会丢失。")
         alpha_check = np.asarray(fg_check.getchannel("A"), dtype=np.uint8)
         if not (alpha_check.min() == 0 and alpha_check.max() >= 250):
             raise PipelineError("内部错误：人物层没有生成有效透明通道。")
+        # 2.4：把「真的是透明 PNG」写成可核查的数据（界面会显示，meta 也会记录）。
+        # 注意：Windows 相册 / 微信图片 / 部分看图软件会用白底垫着显示透明 PNG，
+        # 这里校验的是文件字节，而不是查看器的显示效果。
+        alpha_stats = {
+            "mode": "RGBA",
+            "transparentPct": round(float((alpha_check == 0).mean() * 100.0), 1),
+            "semiPct": round(float(((alpha_check > 0) & (alpha_check < 255)).mean() * 100.0), 1),
+            "opaquePct": round(float((alpha_check == 255).mean() * 100.0), 1),
+            "verified": True,
+        }
         if bg_check.mode != "RGB":
             raise PipelineError("内部错误：场景层不是 RGB PNG。")
         orig_u8 = np.asarray(im, dtype=np.uint8)
@@ -1720,7 +1891,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.3.0",
+            "version": "2.4.0",
             "width": w,
             "height": h,
             "quality": args.quality,
@@ -1730,6 +1901,8 @@ def main() -> int:
             "matteModel": matte_label,
             "matteDevice": matte_device,
             "matteSource": "precomputed" if precomputed_alpha else "model",
+            "animeCostumeRescue": costume_info,
+            "foregroundAlpha": alpha_stats,
             "backgroundEngine": background_engine,
             "backgroundModel": (
                 f"{inpaint_model} + {upscaler} + 调和色调协调"

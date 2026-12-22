@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  （重新）准备景深壁纸 2.2 的本机 Python 推理运行时与模型。
+  （重新）准备景深壁纸 2.4 的本机 Python 推理运行时与模型。
 
 .DESCRIPTION
   - 在插件目录下创建 runtime\venv（若不存在）
@@ -11,8 +11,9 @@
   - 默认把 SDXL UNet 量化为 int8（约 4.9 GB -> 2.45 GB，画质几乎无损），
     并删除原 fp16 UNet；加 -NoQuantize 可保留完整 fp16
   - 下载抠图模型 BiRefNet HR / Portrait / ISNet Anime、真人二次元分类器、Real-ESRGAN x2
-  - 2.2 新增：WD ViT Tagger v3（场景识别，约 360 MB），未填写背景描述时用来识别
+  - WD ViT Tagger v3（场景识别，约 360 MB），未填写背景描述时用来识别
     二次元原图里可见的场景元素（樱花、窗、沙发…）；缺失时会自动跳过，不影响出图
+  - 2.4 不新增模型：服饰 / 饰品补全复用 BiRefNet HR 与 ISNet Anime 的输出做后处理
   - 复用 PyTorch 自带的 CUDA / cuDNN 库给 ONNX Runtime，不再安装约 2.4 GB 的 nvidia-* 包；
     升级时自动卸载旧的重复副本
   - 清理 torch 的 .lib / 头文件与 __pycache__（约 1 GB，仅构建期使用；保留 torch/testing，
@@ -224,7 +225,7 @@ Write-Host ''
 Write-Host '完成。可以回到 DSH 的 设置 → 景深壁纸，或在对话输入框下方点击「景深壁纸」。'
 Write-Host ('运行时目录：' + $RuntimeDir)
 Write-Host ("当前运行时占用：约 {0} GB（venv {1} MB + 模型 {2} MB）" -f $totalGB, $venvMB, $modelsMB)
-Write-Host '2.1 已移除重复 CUDA 库、OpenCV、torch 构建文件，并默认使用 int8 UNet；插件代码本身不足 1 MB。'
+Write-Host '已移除重复 CUDA 库、OpenCV、torch 构建文件，并默认使用 int8 UNet；插件代码本身不足 1 MB。'
 if ($CpuOnly) {
   Write-Host '提示：当前为 CPU 兼容模式，生成式场景重建不可用；背景会由 LaMa 补全，细节较少。'
 }

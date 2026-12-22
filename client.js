@@ -16,18 +16,18 @@ window.__ModuleLoader__.load({
       entryAria: '打开景深壁纸工具',
       nav: '景深壁纸',
       title: '景深壁纸',
-      subtitle: '把真人照片或二次元插画，拆成「人物层 + 场景层」两层独立图片 · 2.2 二次元精修 · 2.3 最近生成可排序 / 删除',
+      subtitle: '把真人照片或二次元插画，拆成「人物层 + 场景层」两层独立图片 · 2.4 二次元服饰 / 饰品补全 · 透明 PNG 校验 · 最近生成排序 / 删除',
       badgeLocal: '本地离线处理',
       badgeRes: '原图分辨率',
       close: '关闭',
       introTitle: '选择一张含人物的照片或二次元插画',
-      introBody: '插件会把人物连同发丝、衣摆抠成透明人物层；2.2 对二次元图新增「漏抠检测 → 局部二次抠图 → 等比构图复核」，补回长发、大袖摆与裙摆；未填写背景描述时还会自动识别可见背景里的场景元素（樱花、窗、沙发等），让 SDXL 补出的背景更符合原图逻辑。2.3 起「最近生成」可按时间（最新 / 最早在前）排序、加载更多，并逐条删除旧结果（同时删除磁盘上的该次输出文件）。',
+      introBody: '插件会把人物连同发丝、衣摆、衣带、饰品抠成透明人物层；二次元高清档会自动做「漏抠检测 → 局部二次抠图 → 等比构图复核」，补回长发、大袖摆与裙摆；2.4 还会补全紧贴人物的白色衣带、纱摆、花饰、流苏等浅色服饰 / 饰品，并校验人物层单文件与 ZIP 内都是真正的 RGBA 透明 PNG。未填写背景描述时会自动识别可见背景里的场景元素（樱花、窗、沙发等），让 SDXL 补出的背景更符合原图逻辑；「最近生成」可按时间排序、加载更多，并逐条删除旧结果。',
       dropTitle: '拖入图片，或点击选择',
       dropHint: '支持 JPG / PNG / WebP / BMP · 最大 {mb} MB',
       qualityTitle: '重建档位',
       qualityHigh: '高清重建',
       qualityHighBadge: '推荐',
-      qualityHighDesc: 'BiRefNet HR 2048 抠图（二次元自动局部精修）+ SDXL 3MP/28 步重建 + Real-ESRGAN ×2',
+      qualityHighDesc: 'BiRefNet HR 2048 抠图（二次元自动局部精修 + 服饰 / 饰品补全）+ SDXL 3MP/28 步重建 + Real-ESRGAN ×2',
       qualityHighTime: '约 5–8 分钟（二次元精修时 9–11 分钟）',
       qualityFast: '快速重建',
       qualityFastDesc: '快速抠图 + SDXL 2.5MP/16 步重建 + Real-ESRGAN ×2，速度更快',
@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
       uploading: '正在上传照片…',
       selectedTitle: '准备生成',
       change: '重新选择',
-      selectedNote: '人物层为透明背景 PNG；场景层只替换人物遮罩区域，遮罩外的背景像素保持原样。',
+      selectedNote: '人物层为真正透明的 RGBA PNG（透明区在棋盘格上显示）；场景层只替换人物遮罩区域，遮罩外的背景像素保持原样。',
       keepNote: '生成时可关闭窗口——任务会继续在后台运行，回来后仍可查看进度。',
       recentTitle: '最近生成',
       recentEmpty: '还没有生成记录',
@@ -90,7 +90,9 @@ window.__ModuleLoader__.load({
       doneSubtitle: '{w} × {h} · {quality} · {subject} · 用时 {time}',
       fgTitle: '人物层',
       fgBadge: 'RGBA · 透明背景',
-      fgDesc: '只有人物与发丝，背景透明。',
+      fgDesc: '只有人物、发丝、服饰与饰品；棋盘格处为透明区。',
+      fgAlphaStats: '透明通道已校验：全透明 {transparent}% · 半透明边缘 {semi}% · 不透明 {opaque}%',
+      fgAlphaHint: '白底 / 黑底只是查看器给透明区垫的底色。若手机上上层盖住了背景，请用文件管理选择原始 PNG（不要经相册或微信图片压缩，JPG 会丢失透明通道）。',
       bgTitle: '场景层',
       bgBadge: 'RGB · 完整背景',
       bgDesc: '原人物区域已由生成式 AI 重建；遮罩外的背景保持原样。',
@@ -111,7 +113,7 @@ window.__ModuleLoader__.load({
       cancelledText: '本次任务已取消，没有生成新的图片。',
       recheck: '重新检查',
       envUnreachable: '无法连接本地算法服务。请确认 DSH 仍在运行，然后重试。',
-      envDegraded: '生成式场景重建模型尚未就绪：本次会自动回退到兼容补全（背景细节会少一些）。如需 2.2 效果，请运行 scripts/setup_runtime.ps1 后重新检查。',
+      envDegraded: '生成式场景重建模型尚未就绪：本次会自动回退到兼容补全（背景细节会少一些）。如需完整效果，请运行 scripts/setup_runtime.ps1 后重新检查。',
       errorFileType: '请选择 JPG、PNG、WebP 或 BMP 图片。',
       errorFileSize: '图片超过了 {mb} MB 的大小限制。',
       errorRead: '无法读取这张图片，请换一张再试。',
@@ -121,10 +123,10 @@ window.__ModuleLoader__.load({
       resourceTitle: '资源占用提示（正常现象）',
       resourceRam: '内存 / CPU：生成时占用会明显升高，16 GB 内存实测会接近占满（高清档 CPU 抠图阶段最明显）；请先关闭其他占内存的程序，不要同时运行多个任务。',
       resourceGpu: 'GPU / 显存：GPU 利用率偏低是正常的（人物抠图在 CPU 上跑，SDXL 用 CPU offload 按需加载）；SDXL 显存峰值约 3.2–3.6 GB，大图上采样阶段 nvidia-smi 可能显示约 7.8 GB（8 GB 卡接近占满但能完成）。',
-      resourceDisk: '硬盘：完整运行时约占 10.9 GB（2.2 新增约 360 MB 的本地场景识别模型）；内存紧张时 Windows 页面文件（虚拟内存）会临时变大，首次安装 / 量化也会额外占用；历史输出不会自动删除，可以在「最近生成」里按时间排序、逐条删除并释放磁盘（会永久删除该次输出的全部文件）。',
+      resourceDisk: '硬盘：完整运行时约占 10.9 GB（含本地场景识别模型）；内存紧张时 Windows 页面文件（虚拟内存）会临时变大，首次安装 / 量化也会额外占用；历史输出不会自动删除，可以在「最近生成」里按时间排序、逐条删除并释放磁盘（会永久删除该次输出的全部文件）。',
       qualityHighShort: '高清重建',
       qualityFastShort: '快速重建',
-      badgeGen: '2.3 · 最近生成可排序 / 删除',
+      badgeGen: '2.4 · 二次元服饰 / 饰品补全 · 透明校验',
       previewFgAlt: '人物层预览：透明背景上的抠出人物',
       previewBgAlt: '场景层预览：补全后的完整背景',
       uploadingFailed: '上传失败，请重试。',
@@ -134,18 +136,18 @@ window.__ModuleLoader__.load({
       entryAria: 'Open depth wallpaper tool',
       nav: 'Depth wallpaper',
       title: 'Depth wallpaper',
-      subtitle: 'Split a photo or anime illustration into two aligned layers · 2.2 anime refinements · 2.3 sortable, deletable recent results',
+      subtitle: 'Split a photo or anime illustration into two aligned layers · 2.4 anime costume / accessory rescue · verified transparent PNG · sortable, deletable recent results',
       badgeLocal: 'On-device',
       badgeRes: 'Original resolution',
       close: 'Close',
       introTitle: 'Choose a photo or anime illustration with a character',
-      introBody: 'The character — including hair and clothing edges — is cut out as a transparent layer. Version 2.2 adds an anime rescue pass (leak detection → local re-matting → aspect-preserving review) to recover long hair, big sleeves and hem; when no background description is given it also reads the visible scene (cherry blossoms, window, couch…) to steer SDXL so the rebuilt background fits the original scene logic. Version 2.3 adds history management: sort Recent results by time (newest / oldest first), load more, and delete individual results together with their files on disk.',
+      introBody: 'The character — including hair, clothing edges, ties and accessories — is cut out as a transparent layer. High-quality anime jobs run a leak-detection → local re-matting → aspect-preserving review pass to recover long hair, big sleeves and hem; 2.4 also adds attached light-coloured costume pieces and accessories (white ties, sheer hems, flower ornaments, tassels) and verifies that both the person PNG and the one inside the ZIP are true RGBA transparent PNGs. When no background description is given it reads the visible scene (cherry blossoms, window, couch…) to steer SDXL so the rebuilt background fits the original scene logic. Recent results can be sorted by time, loaded in pages and deleted one by one.',
       dropTitle: 'Drop an image here, or click to choose',
       dropHint: 'JPG / PNG / WebP / BMP · up to {mb} MB',
       qualityTitle: 'Reconstruction quality',
       qualityHigh: 'High-quality rebuild',
       qualityHighBadge: 'Recommended',
-      qualityHighDesc: 'BiRefNet HR 2048 matte (auto anime local refinement) + SDXL 3MP/28-step reconstruction + Real-ESRGAN ×2',
+      qualityHighDesc: 'BiRefNet HR 2048 matte (auto anime local refinement + costume / accessory rescue) + SDXL 3MP/28-step reconstruction + Real-ESRGAN ×2',
       qualityHighTime: 'about 5–8 minutes (9–11 with anime refinement)',
       qualityFast: 'Fast rebuild',
       qualityFastDesc: 'Fast matte + SDXL 2.5MP/16-step reconstruction + Real-ESRGAN ×2',
@@ -167,7 +169,7 @@ window.__ModuleLoader__.load({
       uploading: 'Uploading photo…',
       selectedTitle: 'Ready to generate',
       change: 'Choose another',
-      selectedNote: 'The person layer is a transparent PNG. Only the person mask is replaced in the scene layer; all pixels outside it stay untouched.',
+      selectedNote: 'The person layer is a true RGBA PNG (the checkerboard shows transparent areas). Only the person mask is replaced in the scene layer; all pixels outside it stay untouched.',
       keepNote: 'You may close this window while it runs — the job continues in the background and you can reopen it here.',
       recentTitle: 'Recent results',
       recentEmpty: 'No results yet',
@@ -208,7 +210,9 @@ window.__ModuleLoader__.load({
       doneSubtitle: '{w} × {h} · {quality} · {subject} · {time}',
       fgTitle: 'Person layer',
       fgBadge: 'RGBA · transparent',
-      fgDesc: 'Only the person and hair strands; background is transparent.',
+      fgDesc: 'Only the person, hair, clothing and accessories; the checkerboard is transparent.',
+      fgAlphaStats: 'Alpha channel verified: {transparent}% fully transparent · {semi}% soft edge · {opaque}% opaque',
+      fgAlphaHint: 'White or black behind the cutout is just the viewer painting over transparency. If the upper layer covers the background on a phone, pick the original PNG from Files (not Photos, and not via image compression — JPG drops alpha).',
       bgTitle: 'Scene layer',
       bgBadge: 'RGB · full background',
       bgDesc: 'The occluded area is reconstructed by generative AI; pixels outside the mask stay untouched.',
@@ -229,7 +233,7 @@ window.__ModuleLoader__.load({
       cancelledText: 'This job was cancelled and no new images were generated.',
       recheck: 'Check again',
       envUnreachable: 'Could not reach the local runtime. Make sure DSH is still running and try again.',
-      envDegraded: 'The generative scene model is not ready. Jobs will fall back to classic inpainting with less background detail. Run scripts/setup_runtime.ps1 for 2.2 quality, then check again.',
+      envDegraded: 'The generative scene model is not ready. Jobs will fall back to classic inpainting with less background detail. Run scripts/setup_runtime.ps1 for full quality, then check again.',
       errorFileType: 'Choose a JPG, PNG, WebP or BMP image.',
       errorFileSize: 'This photo exceeds the {mb} MB limit.',
       errorRead: 'This image could not be read. Try another one.',
@@ -239,10 +243,10 @@ window.__ModuleLoader__.load({
       resourceTitle: 'Resource use (this is expected)',
       resourceRam: 'RAM / CPU: use rises sharply during a run — on a 16 GB machine memory can be nearly full (worst during the high-quality CPU matte). Close other memory-heavy apps and do not run several jobs at once.',
       resourceGpu: 'GPU / VRAM: low GPU utilisation is normal (matting runs on the CPU and SDXL uses CPU offload). SDXL peaks at about 3.2–3.6 GB; the upscale stage for large images can show about 7.8 GB in nvidia-smi, nearly filling an 8 GB card (it completes in our tests).',
-      resourceDisk: 'Disk: the full runtime is about 10.9 GB (2.2 adds a ~360 MB local scene-recognition model). When RAM is tight Windows may grow its page file (virtual memory); the first install / quantization also needs temporary space. Old results are not deleted automatically, but you can sort them by time and delete them one by one under Recent results to free disk space (this permanently removes every file of that result).',
+      resourceDisk: 'Disk: the full runtime is about 10.9 GB (including the local scene-recognition model). When RAM is tight Windows may grow its page file (virtual memory); the first install / quantization also needs temporary space. Old results are not deleted automatically, but you can sort them by time and delete them one by one under Recent results to free disk space (this permanently removes every file of that result).',
       qualityHighShort: 'High-quality rebuild',
       qualityFastShort: 'Fast rebuild',
-      badgeGen: '2.3 · sortable & deletable results',
+      badgeGen: '2.4 · costume / accessory rescue · alpha verified',
       previewFgAlt: 'Person layer preview on a checkerboard',
       previewBgAlt: 'Scene layer preview with reconstructed background',
       uploadingFailed: 'Upload failed. Please try again.',
@@ -460,9 +464,13 @@ window.__ModuleLoader__.load({
 .dw-layer-tag { padding:2px 8px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:11px; white-space:nowrap; }
 .dw-preview { position:relative; display:flex; align-items:center; justify-content:center; height:clamp(190px,32vh,340px); overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .dw-preview img { display:block; width:100%; height:100%; object-fit:contain; }
-.dw-checker { background-color:var(--dsw-alias-bg-layer-2); background-image:linear-gradient(45deg,var(--dsw-alias-border-l2) 25%,transparent 25%,transparent 75%,var(--dsw-alias-border-l2) 75%),linear-gradient(45deg,var(--dsw-alias-border-l2) 25%,transparent 25%,transparent 75%,var(--dsw-alias-border-l2) 75%); background-size:20px 20px; background-position:0 0,10px 10px; }
+.dw-checker { background-color:#e6e9ef; background-image:linear-gradient(45deg,#c3c9d4 25%,transparent 25%,transparent 75%,#c3c9d4 75%),linear-gradient(45deg,#c3c9d4 25%,transparent 25%,transparent 75%,#c3c9d4 75%); background-size:20px 20px; background-position:0 0,10px 10px; }
 .dw-layer-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:11px 13px 13px; }
 .dw-layer-desc { flex:1 1 130px; margin:0; font-size:12px; line-height:1.55; color:var(--dsw-alias-label-secondary); }
+.dw-layer-copy { flex:1 1 150px; min-width:0; }
+.dw-layer-copy .dw-layer-desc { flex:none; }
+.dw-alpha-stats { margin:5px 0 0; font-size:11px; line-height:1.5; color:var(--dsw-alias-label-primary); }
+.dw-alpha-hint { margin:4px 0 0; font-size:11px; line-height:1.55; color:var(--dsw-alias-label-secondary); }
 .dw-section-title { margin:20px 0 10px; font-size:13px; font-weight:600; }
 .dw-recent-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; margin:20px 0 10px; }
 .dw-recent-title { display:flex; align-items:baseline; gap:8px; margin:0; font-size:13px; font-weight:600; }
@@ -922,6 +930,14 @@ window.__ModuleLoader__.load({
       const warnings = Array.isArray(r.warnings) ? r.warnings : [];
       const subject = r.subject || job.subject || 'real';
       const subjectAuto = r.subjectRequested === 'auto' || job.subjectRequested === 'auto' || r.subjectInfo?.source === 'classifier';
+      const fa = r.foregroundAlpha && typeof r.foregroundAlpha.transparentPct === 'number' ? r.foregroundAlpha : null;
+      const alphaStatsText = fa
+        ? formatText(t('fgAlphaStats'), {
+            transparent: fa.transparentPct,
+            semi: fa.semiPct,
+            opaque: fa.opaquePct,
+          })
+        : '';
       return h(
         'div',
         null,
@@ -989,7 +1005,13 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'dw-layer-foot' },
-              h('p', { className: 'dw-layer-desc' }, t('fgDesc')),
+              h(
+                'div',
+                { className: 'dw-layer-copy' },
+                h('p', { className: 'dw-layer-desc' }, t('fgDesc')),
+                alphaStatsText ? h('p', { className: 'dw-alpha-stats' }, alphaStatsText) : null,
+                h('p', { className: 'dw-alpha-hint' }, t('fgAlphaHint')),
+              ),
               h(
                 'a',
                 { className: 'dw-btn dw-btn-sm', href: `${API}/jobs/${encodeURIComponent(id)}/download/foreground`, download: '' },

@@ -1,6 +1,8 @@
-# 第三方组件与模型许可（2.3）
+# 第三方组件与模型许可（2.4）
 
 本插件的 Host / Client 代码采用 MIT 许可（见插件根目录的 `LICENSE`）。`runtime/` 中随附的 Python 包与模型保留它们各自的许可证；下面列出直接使用的模型及其来源，供再分发时核对。
+
+> 2.4 没有新增模型：二次元服饰 / 饰品补全只复用下表中的 BiRefNet HR 与 ISNet Anime，在其输出 alpha 上做后处理；透明通道校验也只读取已保存的 PNG / ZIP。
 
 ## 模型
 
@@ -38,7 +40,7 @@
 
 ### SDXL Inpainting 0.1
 
-- 目录：`runtime/models/sdxl-inpaint/`（diffusers 格式）。文本编码器 234.7 + 1,325.0 MiB、VAE 159.6 MiB；UNet 原始 fp16 为 4,897.3 MiB（2.0 合计约 6.46 GiB）。2.1 默认由本机 `scripts/quantize_sdxl.py` 用 optimum-quanto 对原权重做 int8 weight-only 量化，生成 `unet-int8/`（约 2.45GB），不改变上游许可；`-NoQuantize` 时保留 fp16。
+- 目录：`runtime/models/sdxl-inpaint/`（diffusers 格式）。文本编码器 234.7 + 1,325.0 MiB、VAE 159.6 MiB；UNet 原始 fp16 为 4,897.3 MiB（fp16 合计约 6.46 GiB）。默认由本机 `scripts/quantize_sdxl.py` 用 optimum-quanto 对原权重做 int8 weight-only 量化，生成 `unet-int8/`（约 2.45GB），不改变上游许可；`-NoQuantize` 时保留 fp16。
 - 用途：2.1 生成式背景重建的核心。以人物周围可见背景行插值得到的干净低频图为弱初始信号，在约 3MP（高清）/ 2.5MP（快速）直接生成清晰、连贯的场景细节（海面浪花、天空、海岸线、山林、街道等）；不再由 LaMa 替换整块低频。
 - 上游：`diffusers/stable-diffusion-xl-1.0-inpainting-0.1`（基于 Stability AI SDXL 1.0；CreativeML Open RAIL++-M）— <https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1>
 - 本插件实际下载镜像：ModelScope `AI-ModelScope/stable-diffusion-xl-1.0-inpainting-0.1`（仅 fp16 权重与配置）

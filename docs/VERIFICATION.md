@@ -1,6 +1,105 @@
-# 验证记录 · 景深壁纸 2.3
+# 验证记录 · 景深壁纸 2.4
 
-本文件记录 2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+
+## 2.4 实测：二次元服饰 / 饰品补全 + 透明通道硬校验
+
+2.4 只改 **二次元高清档的 alpha 后处理与输出校验**，不新增模型（完整运行时 10.93 GB，与 2.3 相同）；真人、快速档与背景重建流程与 2.3 相同。测试在 `_depth-wallpaper-research/v24` 完成，本轮没有操作真实的用户输出目录。
+
+### 用户反馈的三件事与对应处理
+
+| 反馈 | 核查 / 处理 |
+| --- | --- |
+| 仓库介绍跨多代对比 | README 重写：删除 2.0 / 2.1 / 2.2 对比表与旧体积对比，只保留「2.4 更新了什么（相对 2.3）」；`docs/preview.png` 换成新版 2.4 真人样图；历史细节移到 CHANGELOG / 本文件 |
+| 人物图背景发白、不像透明 | 见下「透明通道核查」：用户 2.2 文件本身是 RGBA，白底来自查看器 / 转码；2.4 增加单文件 + ZIP 双重复核、透明占比显示、高对比棋盘格与手机端“文件传输 + 文件管理选择”说明 |
+| 二次元衣带 / 饰品 / 头发没跟着抠出 | 见下「服饰补全」：高清档新增只加不擦的服饰 / 饰品补全；用户样图覆盖率 33.22% → 42.71%，右侧白纱、花饰与部分流苏并入前景 |
+
+### 服饰 / 饰品补全（真实样图）
+
+**样图 A**：用户提供的二次元插画（1280×2560，仅本机评测，不随仓库分发）。基线 = 从用户 2.2 输出重建的旧 alpha（人物覆盖率 33.22%）；ISNet 原始 alpha 覆盖率 42.87%。**2.4 高清档自动流程**（`quality=high`、`subject=anime`、未写背景描述）：
+
+```text
+anime refine done: coverage 0.2111->0.3322 gateD=90 extraMask=0.1091 355.3s
+anime costume rescue: base=0.3322 +0.0950 gate=218 holePx=9421 0.47s
+matteModel: BiRefNet HR Matting（2048 发丝级） + ISNet 主体过滤 + 局部二次抠图 / 等比构图复核 + 服饰 / 饰品补全
+mask: coverage=0.5812 radius=32 person=0.4271 source=person-alpha+scene-cleanup
+```
+
+| 区域（原图像素坐标） | 2.3 基线 alpha>0.5 | 2.4 alpha>0.5 | 2.4 新增 |
+| --- | ---: | ---: | ---: |
+| 右侧白纱 / 花饰（x 840–1280, y 760–1900） | 51.8% | 70.1% | **+18.3pp** |
+| 左侧浅色羽饰 / 花饰（x 0–380, y 1450–1900） | 45.5% | 84.9% | +39.4pp |
+| 底部裙摆 / 流苏（x 0–1280, y 1900–2450） | 14.5% | 19.1% | +4.5pp |
+| 顶部背景（y 0–500） | 1.3% | 1.4% | +0.1pp |
+| 底部地面（y 2450–2560） | 0.0% | 0.0% | 0pp |
+
+- 新增 9.50 个百分点全部来自紧邻人物的浅色区域；画面顶部背景 / 地面几乎不变；原 alpha 的实心像素没有任何一个变透明（`old_bin & (new_alpha<128)` = 0；`np.maximum(a, soft)` 保证只加不擦）。
+- 实际输出见 `_depth-wallpaper-research/v24/e2e_user_high/`（研究目录，不入库）。**已知副作用**：部分紧贴人物的浅色道具（样图中的白色羽饰 / 浅色玩偶装饰、沙发上的橄榄色靠垫）随之进入前景；这正是 README 中写明的边界，可用 `--no-costume-rescue` 关闭。
+- **算法自动测试** `test_costume_rescue.py`：**19 项通过**。合成用例：浅色低饱和衣料被补入、深色高饱和道具被排除、>20% 异常扩张回退、空 ISNet 不改动、原 alpha 无损失；样图 B（4096×2932 白发白衣角色，2.1 alpha 基线）：+0.25pp，天空区域未吞入；样图 C（4096×2546 海边角色）：+0.06pp，无损失。样图 B / C 的版权同 2.1 研究素材，仅本机评测。
+
+### 透明通道核查（用户"白底"反馈）
+
+**对用户 2.2 输出文件的实际检查**（`foreground.png`，1280×2560，桌面解压副本；只读）：
+
+- `Pillow`：`mode=RGBA`、8-bit、color type 6、non-interlaced；PNG 只有 `IHDR / IDAT / IEND` 块（无异常的 ICC / 自定义块）。
+- alpha：`min=0, max=255`；**全透明 66.30%**、半透明边缘 8.16%、不透明 25.54%；`alpha≤0.05` 的像素仅 0.03%（没有低 alpha 白雾）。
+- 全透明区平均 RGB = `(146.3, 143.3, 142.3)`，是原图背景色而不是白色（该区近白像素仅 1.37%）。
+- 结论：**文件本身是透明 PNG**。Windows 照片 / 部分相册、微信 / QQ 以“图片”发送、截图、相册另存等会把透明区垫成白色或转成 JPG（JPEG 无 alpha），这不是文件缺 alpha。2.4 的修复方向是让透明可核查、可看见、并在正确的手机入口使用。
+
+**2.4 的硬校验与实际输出**（`e2e_user_high/foreground.png`）：
+
+| 检查 | 2.4 结果 |
+| --- | --- |
+| `foreground.png` 模式 / 大小 | `RGBA` / 1280×2560 |
+| alpha 范围 | 0..255 |
+| `foregroundAlpha`（meta 与实际 PNG 一致） | 全透明 **56.6%**、半透明边缘 **1.3%**、不透明 **42.1%**、`verified=true` |
+| 合成到任意底色 | `alpha=0` 区在洋红 / 绿 / 深色底上完全等于底色（无白色蒙层）；`alpha=0` 的 RGB 不参与合成 |
+| ZIP 内 `foreground.png` | `RGBA`，与磁盘单文件 **字节完全一致**，alpha 逐像素一致 |
+| ZIP 名称 / 说明 | `foreground.png`、`background.png`、`使用说明.txt`；说明含「透明通道说明（重要）」「不是白底图片」「文件管理」「alpha=0」「2.4 还会补全」 |
+| 人物层 RGB / 遮罩外背景 | 最大差均为 **0**；遮罩外 1,372,186 像素零改动 |
+
+- **自动契约测试** `test_alpha_contract.py`：**36 项通过**（含以上全部 + alpha 占比与 meta 一致、百分比和为 100、ZIP 哈希、原 alpha 实心像素零损失）。
+- **输出说明**：2.4 自动流程的半透明边缘占比（1.3%）低于用户那份更早的 2.2 文件（8.16%）；两者不是同一次运行，来源差异（旧文件可能经过修复 alpha）未逐项复现，比较仅供参考。两者都保留了软 alpha 边缘，但 2.4 自动流程的边界更接近线稿硬边。若需要更柔的边缘，可在 `alpha.png` 基础上人工修。
+- **测试辅助**：`test_alpha_contract.py` 的“无白色蒙层”断言第一版写成了对任意单通道 >240 的误判（会拒绝洋红 / 绿底），已修正为要求 RGB 三通道同时近白；修正后 36/36 通过。
+
+### 端到端（1280×2560 二次元、高清档）
+
+- 输入：`user_original_rgb.png`（从用户 2.2 `foreground.png` 的 RGB 还原的原图，仅本机）；`quality=high`、`subject=anime`；未写背景描述（自动场景标签：flower、cherry blossoms、tree、petals、branch、indoors、east asian architecture、window、architecture、couch、falling petals、pink flower、vase、white flower）。
+- 输出：`meta.version=2.4.0`；`matteMs=472320`（含 refine 355.3s + 抠图等）；`totalMs=625887`（10 分 26 秒；测试同时跑研究任务，仅供记录）；SDXL 生成 79.0s / 峰值 3193 MB；ESRGAN 46.1s；`inpaintSize=[896,1792]`；`maskCoverage=0.58124`；`personCoverage=0.42713`；`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`；warnings 含「人物遮挡面积较大…建议检查场景层」。
+- **背景观感**：新增白纱进入前景后，遮罩随之扩大；1280×2560 的自动场景重建在右侧白纱原位置生成了沙发与较亮的布料形状，画面顶部还出现较大的暗色轮廓（SDXL 自动流程的画风仍与用户原图不同）。这是遮罩变大后的背景推断限制，**不影响人物层的透明 / 服饰补全校验**；用户可在界面填写更具体的背景描述重试。这一端到端结果不作为背景质量提升的证据。
+- `e2e_preview.jpg`（研究目录）记录了三联图：棋盘格人物层 / 场景层 / 合成。
+
+### 界面、回归与实时状态
+
+- `node --check index.js client.js`、`py_compile scripts/pipeline.py scripts/quantize_sdxl.py scripts/download_parallel.py scripts/fetch_sdxl.py` 通过。
+- locale key parity：zh / en 各 **118** 个 key；静态 `t()` 使用 116 个 key 全部有定义（新增 `fgAlphaStats` / `fgAlphaHint`）；`client_smoke` 通过；CSS 类检查 **120** 个 `dw-` 类全部有样式。
+- 扩展 `_depth-wallpaper-research/v23/reviewer_ui_probe.cjs`：在原有 2.3 历史管理探针上增加 3 条 2.4 断言（结果页显示 56.6 / 42.1 透明占比、显示文件管理白底提示、仍使用棋盘格预览），**64 项通过**（原 61 + 新 3）。
+- 2.3 历史管理 API 回归 `_depth-wallpaper-research/v23/history_api_test.mjs`：**47 项通过**（修复 / 合并未触碰历史管理逻辑；测试运行在临时目录，只读真实输出）。
+- `plugin_manager` 重载与 `cordis_inspect`：见下方「2.4 实时状态」。
+- **限制**：CUA 对 DeepSeek Harness 应用的访问授权仍未完成（本轮未重新请求），所以仍未做界面截图级验收；界面显示由 hooks 探针（真实 `client.js` 组件树）、locale / CSS 检查与代码走查覆盖。
+
+### 2.4 实时状态
+
+- 把 14 个改动文件（`index.js`、`client.js`、`package.json`、`scripts/pipeline.py`、`scripts/setup_runtime.ps1`、`locale/*.json`、`README.md`、`CHANGELOG.md`、`SECURITY.md`、`docs/*`、`.github/ISSUE_TEMPLATE/bug_report.yml`）与 `assets/icon-180.png` 同步到本地插件目录 `D:\deepseek harness\dsh-depth-wallpaper`；本地 `cordis.patch.yml` 的自定义 `outputDir` 保留不覆盖；哈希逐一比对一致。
+- 对 `include:depth-wallpaper` 做 disable → enable 各 1 次，两次都返回 `application: applied`；之后未再改代码或本地文件。
+- `cordis_inspect`（Host `Tool.listTools`）：`depth_wallpaper` 描述已为 **2.4**，含「服饰/饰品补全」「人物层是真正的 RGBA PNG（透明区 alpha=0，单文件与 ZIP 内两份都会校验）」「若手机上看到白底，请用文件管理选择原始 PNG，不要经相册或微信图片压缩」。
+- `cordis_inspect`（Client `Slots.listSubTree`）：`conversation.composer.dock` 的 `depth-wallpaper-entry` `active: true`；`shell.overlay` 的 `depth-wallpaper-dialog`（order 60）`active: true`。
+
+### 2.4 复现
+
+```powershell
+# 服饰补全 / 透明契约（研究目录；需先有 v24 的测试样张与已安装运行时）
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v24\test_costume_rescue.py'
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v24\test_alpha_contract.py'
+
+# 端到端（高清档，约 10 分钟）
+& 'runtime\venv\Scripts\python.exe' 'scripts\pipeline.py' `
+  --input '_depth-wallpaper-research\v24\user_original_rgb.png' `
+  --output-dir '_depth-wallpaper-research\v24\e2e_user_high' `
+  --quality high --subject anime
+```
+
+注意：`test_costume_rescue.py` / `test_alpha_contract.py` 依赖研究目录里的用户样张、旧 alpha 还原与 `e2e_user_high/`，这些文件不入库；仓库里可复现的是算法与契约本身。
 
 ## 2.3 实测：最近生成排序 / 加载更多 / 逐条删除
 

@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.4.0 — 2026-12-22
+
+### Added
+
+- **二次元服饰 / 饰品补全（高清档）**：在 2.2 / 2.3 的局部二次抠图之后新增 `rescue_anime_costume()` 后处理：把紧贴人物、ISNet 置信度 > 0.45、距当前 alpha ≤ 0.17×短边（上限 320px）、且颜色偏浅（Luma ≥ 150）或低饱和（Saturation ≤ 0.30）的漏抠区域并入 alpha（白色衣带、纱摆、花饰、流苏等）；只填内部小孔（≤ 2500px），1px 高斯柔化后与原 alpha 取最大值，**只加不擦**；总扩张超过画面 20% 时放弃。1280×2560 二次元样图上人物覆盖率 **33.22% → 42.71%**（+9.5 个百分点）；新增 `--no-costume-rescue` 可关闭；`meta.json` 记录 `animeCostumeRescue`。
+- **透明通道双层校验**：输出校验要求人物层必须是 `RGBA`；保存后重新打开 `foreground.png` 与 **ZIP 内的 `foreground.png`** 再验透明通道（RGBA、alpha 0..255 且含全透明像素）；`meta.json` 新增 `foregroundAlpha`（`mode`、`transparentPct`、`semiPct`、`opaquePct`、`verified`）。
+- **界面透明展示**：人物层卡片显示「透明通道已校验：全透明 x% · 半透明边缘 y% · 不透明 z%」与白底说明；棋盘格改为固定的高对比中性色 `#e6e9ef` / `#c3c9d4`，避免主题色过浅时看起来像白底；中英文案同步。
+- **ZIP《使用说明》**：新增「透明通道说明（重要）」：`alpha=0`、不是白底、查看器垫白底、ZIP 作为文件传输、文件管理解压、主题「插入壁纸 → 上层 / 前景壁纸」用文件管理选择 PNG，以及相册二次保存 / 微信图片压缩 / JPG 会丢 alpha 的提醒。
+
+### Changed
+
+- **版本与文案升至 2.4**：`package.json`、`/api` 根（`version: "2.4.0"`）、`meta.json`、ZIP 说明、弹窗副标题 / 介绍 / 徽标、插件管理器 locale 描述、`depth_wallpaper` 工具说明、README / CHANGELOG / VERIFICATION / THIRD_PARTY / SECURITY / setup 脚本 / bug 模板同步。2.4 不新增模型，完整运行时约 10.93 GB（本机实测 `venv` 约 5.3 GB、`models` 约 5.62 GB）。
+- **`scripts/pipeline.py`**：新增 `rescue_anime_costume()` 与 `--no-costume-rescue`；`matteModel` 追加「+ 服饰 / 饰品补全」；`meta` 增加 `animeCostumeRescue` / `foregroundAlpha`；ZIP 说明与版本号更新。
+- **README 重写**：介绍只对比 **2.4 与上一版 2.3**；删除 2.0 / 2.1 / 2.2 多代升级对比表与旧运行时体积对比，改为一节当前功能 + 一张 2.4 更新表；`docs/preview.png` 换为 2.4 真人样图（原图 / 棋盘格人物层 / 场景层 / 合成）；历史细节保留在 CHANGELOG / VERIFICATION。
+- **`client.js`**：人物层结果卡片增加透明占比与白底提示；棋盘格高对比化；新增 `/` 更新 2.4 文案（新增 `fgAlphaStats` / `fgAlphaHint` 两个中英 key）。
+
+### Fixed
+
+- **二次元服饰 / 饰品随人物一起抠出**：针对白色纱摆、花饰、流苏、衣带被漏在背景层的问题，新增服饰 / 饰品补全；在用户 1280×2560 二次元样图上，右侧大面积白纱、其上的花饰与部分流苏进入前景层，背景清理遮罩随之扩大（`maskCoverage` 约 0.51 → 0.58），SDXL 会重画这些位置。
+- **人物层"白底"问题**：核查用户 2.2 输出的 `foreground.png` 本身为 RGBA（全透明 66.3% / 半透明边缘 8.2% / 不透明 25.5%），alpha=0 区平均 RGB 为原图背景色而非白色；手机上看到白底 / 覆盖背景来自查看器垫底或传输 / 相册 / 微信图片把 PNG 转成 JPG。2.4 仍对单文件与 ZIP 内副本做硬校验，并在界面、ZIP 说明与 README 明确可见的透明占比、棋盘格预览和正确的手机端传输 / 选择方式；同时把界面棋盘格改成不随主题变白的固定高对比色。
+
+### Verification
+
+- `test_costume_rescue.py`：**19 项通过**（合成用例：浅色衣料被加入、深色饱和道具被排除、>20% 异常扩张回退、空 ISNet 不改动；真实样图 A：+9.50pp、右纱摆新增 18.3pp、无 alpha 损失、顶部背景 / 地面未增加；样图 B：仅 +0.25pp、天空未吞入；样图 C：+0.06pp）。
+- **2.4 端到端（1280×2560 二次元、高清档）**：`matteModel` 含「局部二次抠图 / 等比构图复核 + 服饰 / 饰品补全」；人物覆盖率 33.22% → 42.71%；`foregroundAlpha` 与 PNG 实际占比一致；单文件与 ZIP 内 `foreground.png` 均为 RGBA 且字节一致；合成到任意底色时 alpha=0 处完全透出底色；旧 alpha 无任何实心像素变透明；人物层 RGB 与遮罩外背景最大差 0。
+- 客户端：`node --check`、locale key parity（zh/en 各 118 key、静态 `t()` 116 key 全部有定义）、`client_smoke`、CSS 类检查（120 个 `dw-` 类全部有样式）通过；2.3 历史管理 API（47 项）与 UI probe 回归见 `docs/VERIFICATION.md`。
+- **限制**：极细的透明飘带 / 发丝 / 长刀仍可能漏抠；浅色道具（玩偶 / 靠垫 / 花瓣）可能被一并带入；可用 `--no-costume-rescue` 关闭。CUA 界面截图级验收仍未完成（权限限制），界面逻辑由客户端探针与代码检查覆盖。
+
+### Known limits
+
+- 服饰 / 饰品补全是启发式后处理，不是新模型；对浅色、低饱和、紧贴人物的衣料 / 饰品更有效；深色 / 高饱和的衣物、极细的透明飘带可能仍漏。
+- 总扩张超过画面 20% 会自动放弃（避免吞背景），此时不会产生 2.4 的补全效果。
+- 手机端透明 PNG 必须保持原始 `.png`；经相册二次保存、微信 / QQ 以“图片”发送或转 JPG 后变成白底属于转码问题，插件无法从已丢失的 alpha 恢复。
+
 ## 2.3.0 — 2026-12-21
 
 ### Added
