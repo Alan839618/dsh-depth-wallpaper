@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.4 双层图片生成流水线。
+"""景深壁纸 2.4.1 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -20,9 +20,10 @@
   - 背景清理区可略大于人物 alpha（把紧贴人物的高置信服饰残片也交给 SDXL 重画），
     避免 SDXL 把残片当成参考、把背景继续补成衣服。
 
-2.4 二次元服饰 / 饰品补全与透明通道校验：
-  - 在不擦除已抠好的发丝 / 半透明边缘的前提下，把紧贴人物、ISNet 有支持、
-    颜色偏浅或低饱和的漏抠衣料、纱摆、花饰、流苏并入 alpha（只加不擦）；
+2.4 / 2.4.1 二次元服饰 / 饰品补全与透明通道校验：
+  - 在不擦除已抠好的发丝 / 半透明边缘的前提下，把紧贴人物的漏抠衣料、
+    纱摆、花饰、流苏并入 alpha（只加不擦）；2.4.1 起要求候选连通块整体
+    以浅色低饱和为主，拒绝 2.4.0 会误吞的枝干 / 沙发靠垫 / 青绿色器皿；
   - 输出后重新打开 foreground.png 与 ZIP 内的 foreground.png，校验 RGBA 模式、
     alpha 0..255 且含全透明像素；meta 记录透明 / 半透明 / 不透明占比。
 
@@ -657,7 +658,7 @@ def refine_anime_alpha(
 
 
 # ---------------------------------------------------------------------------
-# 二次元服饰 / 饰品补全（2.4）
+# 二次元服饰 / 饰品补全（2.4 / 2.4.1 保守整块过滤）
 # ---------------------------------------------------------------------------
 def rescue_anime_costume(
     im: Image.Image,
@@ -665,25 +666,25 @@ def rescue_anime_costume(
     isnet_img: Image.Image,
     enabled: bool = True,
 ) -> tuple[Image.Image, dict]:
-    """把紧邻人物、被 ISNet 认定为人物、但 BiRefNet 漏掉的浅色服饰/饰品补回 alpha。
+    """在保留 2.3 主体蒙版的前提下，保守补回整块浅色衣料 / 饰品（2.4.1）。
 
-    2.2 的 refine 只在 ISNet 面积 >= BiRefNet × 1.30 时触发，并用 90px 距离门控
-    把 ISNet 的高置信区域并回来；但白色衣带、纱摆、花饰与流苏的 ISNet 置信度
-    常落在 0.45~0.7，过不了 0.6 的门槛，而且 90px 的距离也不足以覆盖长衣摆。
+    2.4.0 的初版只用像素级规则（ISNet > 0.45、距离 ≤ 0.17×短边、Luma ≥ 150
+    或 Saturation ≤ 0.30）决定是否补入，结果把与人物相接的浅色沙发靠垫、枝干、
+    青绿色器皿也一并并入人物层，用户不得不拿成品再到外部去背景。
 
-    2.4 在不改动既有前景（只加不擦）的前提下做一次「服饰补全」：
-      * 候选像素必须同时满足：ISNet > 0.45、距离当前 alpha ≤ 0.17×短边
-        （上限 320px）、颜色偏浅或低饱和（Luma ≥ 150 或 Saturation ≤ 0.30）。
-        浅色/低饱和门控主要找白色衣料、纱、花饰、珍珠类饰品，同时避免把
-        旁边饱和的青/绿色背景道具（靠垫、玩偶、沙发）整块吞进来。
-      * 只填补合并后内部的小孔（≤ 2500px），保留手臂/发丝之间真正透出背景的
-        大孔洞；对最终 mask 做 1px 高斯柔化，再与原 alpha 取最大值，保证
-        2.2/2.3 已经抠好的发丝与半透明边缘一个像素都不会被擦掉。
-      * 扩张总面积超过画面 20% 时视为异常并放弃，防止把大面积浅色背景吃掉。
+    2.4.1 改为「先找候选连通块，再审查整块颜色」：
+      * 候选块仍须来自 ISNet > 0.45、距离当前 alpha ≤ 0.17×短边（上限 320px）
+        且与主体相连（2px 容差）的像素，颜色偏浅或低饱和（作为粗筛）。
+      * 候选块至少 150px；只有块的**中位 Luma ≥ 145 且中位饱和度 ≤ 0.17**
+        才整块计入。黄褐枝干、绿色沙发 / 靠垫、青绿色器皿等背景块通常整块
+        饱和度更高或更暗，会被整块拒绝，不会只留下边缘碎屑。
+      * 仍只填补合并后内部的小孔（≤ 2500px）；对最终 mask 做 1px 高斯柔化，
+        再与原 alpha 取最大值，保证 2.2/2.3 已经抠好的发丝与半透明边缘
+        一个像素都不会被擦掉。
+      * 扩张总面积超过画面 8%（2.4.0 为 20%）时视为异常并放弃。
 
-    返回 (新 alpha 或原 alpha, 诊断信息)。该步骤针对插画里的白色衣带/纱摆/
-    饰品/流苏，属于启发式补全；无法保证找回每一片轻纱，也可能把紧贴人物的
-    浅色道具算进来，界面上会如实提示。
+    返回 (新 alpha 或原 alpha, 诊断信息)。这仍是启发式补全，不能保证找回
+    每一片轻纱；与人物同色、低饱和的浅色道具仍可能被带入，界面上会如实提示。
     """
     w, h = im.size
     a = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0
@@ -696,6 +697,10 @@ def rescue_anime_costume(
         "isnetThreshold": 0.45,
         "lightLuma": 150,
         "maxSaturation": 0.30,
+        "componentMinPixels": 150,
+        "componentMedianLumaMin": 145,
+        "componentMedianSatMax": 0.17,
+        "maxAddedCoverage": 0.08,
     }
     if not enabled or not base.any():
         return alpha_img, info
@@ -714,6 +719,44 @@ def rescue_anime_costume(
     light = (luma >= 150.0) | (sat <= 0.30)
 
     cand = (isn > 0.45) & (dist <= gate) & light & ~base
+    if not cand.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    # 2.4.1：像素级粗筛后逐块审查。一个候选块只要整体不够浅 / 不够低饱和，
+    # 就整块丢弃；避免 2.4.0 里枝干、沙发靠垫、青绿色器皿被整块并入。
+    comp_n = 0
+    kept_components = 0
+    rejected_components = 0
+    rejected_pixels = 0
+    near_base = ndimage.binary_dilation(base, iterations=2)
+    comp_lab, comp_n = ndimage.label(cand, structure=np.ones((3, 3)))
+    kept = np.zeros((h, w), dtype=bool)
+    if comp_n:
+        sizes = np.bincount(comp_lab.ravel(), minlength=comp_n + 1)
+        for cid in range(1, comp_n + 1):
+            if sizes[cid] < 150:
+                rejected_components += 1
+                rejected_pixels += int(sizes[cid])
+                continue
+            m = comp_lab == cid
+            med_y = float(np.median(luma[m]))
+            med_s = float(np.median(sat[m]))
+            if med_y < 145.0 or med_s > 0.17 or not bool((m & near_base).any()):
+                rejected_components += 1
+                rejected_pixels += int(sizes[cid])
+                continue
+            kept |= m
+            kept_components += 1
+    info.update(
+        {
+            "candidateComponents": int(comp_n),
+            "keptComponents": int(kept_components),
+            "rejectedComponents": int(rejected_components),
+            "rejectedCandidatePixels": int(rejected_pixels),
+        }
+    )
+    cand = kept
     if not cand.any():
         info["seconds"] = round(time.perf_counter() - t0, 2)
         return alpha_img, info
@@ -745,8 +788,8 @@ def rescue_anime_costume(
             "seconds": round(time.perf_counter() - t0, 2),
         }
     )
-    # 正常补全通常在 0.5%~15%；超过 20% 说明连浅色背景一起吞了，宁可回退。
-    if added_cov < 0.0005 or added_cov > 0.20:
+    # 2.4.1：正常整块白纱补全在 0.5%~8%；超过 8% 宁可回退，避免再次吞入背景。
+    if added_cov < 0.0005 or added_cov > 0.08:
         log(f"anime costume rescue skipped: added={added_cov:.4f} gate={gate}")
         return alpha_img, info
 
@@ -1510,15 +1553,16 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.4）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.4.1）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
             f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
-            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4 还会补全",
-            "    紧贴人物的白色衣带、纱摆、花饰、流苏等浅色服饰 / 饰品（只加不擦，不改已抠好的发丝）。",
+            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4.1 会保守补全",
+            "    紧贴人物、整块以浅色低饱和为主的衣带 / 纱摆 / 花饰 / 流苏（只加不擦）。",
+            "    2.4.1 已修复 2.4.0 把沙发靠垫、枝干等背景误并入人物层的问题。",
             "    未填写背景描述时，会自动识别可见背景里的场景元素（樱花、窗、沙发…）来约束补全。",
             "",
             "foreground.png —— 人物层：RGBA PNG，只有人物与服饰 / 饰品，透明区 alpha=0。",
@@ -1577,7 +1621,8 @@ def main() -> int:
     # 2.2 二次元增强：默认开启；出问题时可用这两个开关退回 2.1 的抠图 / 通用提示词。
     parser.add_argument("--no-anime-refine", action="store_true")
     parser.add_argument("--no-scene-tags", action="store_true")
-    # 2.4 二次元服饰 / 饰品补全：只对高清档（BiRefNet HR + ISNet 双模型）生效。
+    # 2.4 起二次元服饰 / 饰品补全：只对高清档（BiRefNet HR + ISNet 双模型）生效；
+    # 2.4.1 使用整块颜色审查的保守策略，避免吞入背景。
     parser.add_argument("--no-costume-rescue", action="store_true")
     args = parser.parse_args()
 
@@ -1669,7 +1714,7 @@ def main() -> int:
                 matte_cost += float(refine_info.get("seconds", 0.0)) * 1000.0
                 log(f"anime refine applied: coverage={refine_info.get('finalCoverage')}")
 
-        # 2.4：二次元服饰 / 饰品补全（只加不擦）。即使 2.2 refine 没触发，只要高清档
+        # 2.4 / 2.4.1：二次元服饰 / 饰品补全（只加不擦）。即使 2.2 refine 没触发，只要高清档
         # 有 ISNet 支持域，也会把紧贴人物的浅色衣带、纱摆、花饰、流苏补回 alpha。
         costume_info: dict = {"enabled": False, "triggered": False}
         if (
@@ -1891,7 +1936,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.4.0",
+            "version": "2.4.1",
             "width": w,
             "height": h,
             "quality": args.quality,

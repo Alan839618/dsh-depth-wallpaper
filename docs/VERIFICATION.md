@@ -1,8 +1,74 @@
-# 验证记录 · 景深壁纸 2.4
+# 验证记录 · 景深壁纸 2.4.1
 
-本文件记录 2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.4.1、2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+
+## 2.4.1 实测：修复 2.4.0 的服饰补全误吞背景
+
+### 用户反馈与根因
+
+2026-12-23 用户反馈：拿到的“人物图”还要送到第三方网站去背景并转成 PNG 才能用。我们检查了用户 2026-12-22 的真实输出 `景深壁纸输出/20261222-221324-9f06f1/`：
+
+- `foreground.png` 仍是合法的 **1280×2560 RGBA PNG**（alpha 0..255；全透明 56.55% / 半透明 1.33% / 不透明 42.12%），单文件与 ZIP 内副本字节一致；所以“格式”不是空的。
+- 但这次 2.4.0 的**人物蒙版确实有 bug**：2.4.0 相对 2.3 基线（33.22%）暴增的 **9.50 个百分点** 中，包含大块沙发靠垫、枝干、青绿色器皿等背景。用户下载后看到的不是干净人物层，只能再去网站抠一遍背景。
+- 根因定位：`rescue_anime_costume()` 初版只做像素级筛选（ISNet > 0.45 + 距离 ≤ 218px + Luma ≥ 150 或 Saturation ≤ 0.30），再整体并集。ISNet 在这张复杂插画上输出 **42.87%** 的宽泛区域，且沙发 / 靠垫的浅色高光也满足像素门控。原 `test_costume_rescue.py` 只检查了顶部 / 地面总量和“只加不擦”，没检查被新增的大块背景，因此漏过了这个回归。
+- 复算确认：`BiRefNet base 21.11% → refine 33.22% → 2.4.0 costume rescue 42.71%`；问题来自 **rescue 这一步**，不是透明通道或 refine。
+
+### 修复（2.4.1）
+
+把“像素级并集”改成“**先找候选连通块，再审查整块颜色**”：候选块须至少 150px、位于主体 2px 内、块内中位 Luma ≥ 145，并且中位饱和度 ≤ 0.17，才整块纳入；任何一项不满足就整块拒绝。同时把总扩张上限从画面 **20% 收紧到 8%**。详细实现见 `scripts/pipeline.py` 的 `rescue_anime_costume()` 与 `CHANGELOG.md` 的 2.4.1 条目。
+
+对用户样图的实际结果：
+
+| 指标 | 2.3 基线 | 2.4.0（bug） | 2.4.1（修复后） |
+| --- | ---: | ---: | ---: |
+| 人物 alpha>0.5 覆盖率 | 33.22% | 42.71% | **39.74%** |
+| 右侧白纱 / 花饰（x 840–1280, y 760–1900） | 51.8% | 70.1% | 70.0% |
+| 左侧浅色羽饰 / 花饰（x 0–380, y 1450–1900） | 45.5% | 84.9% | 83.9% |
+| 底部裙摆 / 流苏（x 0–1280, y 1900–2450） | 14.5% | 19.1% | 17.8% |
+| 顶部背景（y 0–500） | 1.3% | 1.4% | 1.3% |
+| 左上方枝干区（x 0–520, y 478–880） | 7.4% | 19.6% | **7.4%（无新增）** |
+| 底部地面（y 2450–2560） | 0.0% | 0.0% | 0.0% |
+
+- 候选块：2.4.0 共 **331 个 / 302,384 px**；2.4.1 保留 **6 个**、拒绝 **325 个（97,317 px）**。被拒绝的包括枝干、绿色沙发靠垫与青绿色器皿；右侧白纱、左侧花饰与底部裙摆仍保留。
+- 透明占比（2.4.1 修复后的 alpha）：全透明 **59.7%** / 半透明 **0.9%** / 不透明 **39.4%**（最终 E2E 以 `meta.json` 和 PNG 实测为准，见下）。
+- 不变式：仍只加不擦（原 alpha 实心像素零损失）；保留了右纱 / 花饰 / 部分流苏，不是简单回退到 2.3。
+- **仍需说明的边界**：这是保守启发式，不是完美分割；与人物同色、低饱和的浅色道具仍可能被整块带入；极细透明飘带 / 发丝 / 长刀仍可能漏抠。需要严格边界时可用 `--no-costume-rescue` 回退到 2.3 抠图结果。
+
+### 2.4.1 测试与端到端
+
+- `_depth-wallpaper-research/v241/test_costume_rescue.py`：**24 项通过**。合成用例覆盖“浅色衣料被加入 / 浅色但高饱和的整块道具被拒绝 / >8% 异常扩张回退 / 空 ISNet 不改动 / 原 alpha 无损失”；真实样图 A：+6.52pp、右纱新增 18.2pp、顶部枝干 0 新增、地面 0 新增、原实心像素零损失；样图 B：+0.15pp、天空未吞；样图 C：+0.05pp（低于阈值，未应用）。
+- **2.4.1 高清端到端**（真实用户样图，`quality=high`、`subject=anime`、未写背景描述）：`meta.version=2.4.1`；`animeCostumeRescue` 记录 `candidateComponents=331`、`keptComponents=6`、`rejectedComponents=325`、`rejectedCandidatePixels=97317`、`addedCoverage=0.0652`、`filledHolePixels=8543`、`seconds=0.53`；`personCoverage=0.39737`；`maskCoverage=0.54215`（2.4.0 为 0.58124，2.3 基线为 0.51356）；`foregroundAlpha` 全透明 **59.7%** / 半透明 **0.9%** / 不透明 **39.4%**；`matteMs=448155`（含 refine 339.4s）；`totalMs=610006`（10 分 10 秒）；`inpaintSize=[896,1792]`、`sdxlGenMs=69455`、`sdxlPeakVramMb=3193`、`upscaleMs=45336`；`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`、`outsidePixelsUnchanged=1500288`；warnings 仍提示「人物遮挡面积较大…建议检查场景层」。
+- 端到端输出目录：`_depth-wallpaper-research/v241/e2e_user_high/`（研究目录，不入库）；`e2e_preview.jpg` 为原图 / 2.4.1 人物层（棋盘格）/ 场景层 / 合成四联图。修复后遮罩覆盖率 0.54215，背景由 SDXL 自动推断的观感仍不作质量提升声明；自动场景重建仍可能与原画画风不同，可按需填写更具体的背景描述重试。
+- `_depth-wallpaper-research/v241/test_alpha_contract.py`：**39 项通过**（在 2.4 的 36 项基础上增加整块过滤字段、2.3/pre-rescue 实心像素零损失、覆盖率上限、顶部枝干零新增等断言）：单文件与 ZIP 内 `foreground.png` 为 RGBA 且字节一致、alpha 0..255、无白色蒙层、`foregroundAlpha` 与 PNG 一致、2.4.1 的 ZIP 说明含新文案。
+- 界面 / 回归：`node --check index.js client.js`、`py_compile`、JSON 解析通过；locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 检查（120 个 `dw-` 类）通过；UI probe **64 项通过**；2.3 历史管理 API **47 项通过**。`cordis_inspect` 实时状态见本节下方。
+
+**2.4.1 复现**：
+
+```powershell
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v241\test_costume_rescue.py'
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v241\test_alpha_contract.py'
+& 'runtime\venv\Scripts\python.exe' 'scripts\pipeline.py' `
+  --input 'D:\deepseek harness\景深壁纸输出\20261222-221324-9f06f1\input.jpg' `
+  --output-dir '_depth-wallpaper-research\v241\e2e_user_high' `
+  --quality high --subject anime
+```
+
+测试文件（`v241/`、`v24/`）与用户样图只保留在研究目录，不入库。
+
+### 2.4.1 实时状态
+
+- 12 个改动文件（`.github/ISSUE_TEMPLATE/bug_report.yml`、`CHANGELOG.md`、`README.md`、`client.js`、`docs/THIRD_PARTY.md`、`docs/VERIFICATION.md`、`index.js`、`locale/*.json`、`package.json`、`scripts/pipeline.py`、`scripts/setup_runtime.ps1`）已同步到本地插件目录 `D:\deepseek harness\dsh-depth-wallpaper`，SHA-256 逐一与仓库一致；本地 `cordis.patch.yml` 的自定义 `outputDir` 保留不覆盖。
+- `plugin_manager` 对 `include:depth-wallpaper` 做 disable → enable 各 1 次，两次均返回 `application: applied`；重载后未再改 `index.js` / `client.js` / `scripts/pipeline.py` 等运行代码，最终文档与本地插件目录保持同步。
+- `cordis_inspect`（Host `Tool.listTools`）：`depth_wallpaper` 描述已为 **2.4.1**，含「2.4.1 的保守服饰/饰品补全只在候选区域整块以浅色低饱和为主时才纳入…避免把沙发靠垫、枝干等背景误带入人物层」与「请以『下载人物层 PNG』保存原始文件…不要用预览截图」。
+- `cordis_inspect`（Client `Slots.listSubTree`，按根查询）：`conversation.composer.dock` 的 `depth-wallpaper-entry`（order 8）`active: true`；`shell.overlay` 的 `depth-wallpaper-dialog`（order 60）`active: true`。
+- 用 2.4.1 对用户原图重新生成的端到端结果已复制到用户的输出目录 `景深壁纸输出/20261223-212834-a241f1/`（新记录，不覆盖 2.4.0 的旧结果），可在「最近生成」中直接打开并下载；旧结果仍保留供对照。
+- 本轮仍未对 DSH 弹窗做界面截图级验收；界面逻辑由 UI probe（64 项）与实时 slot / 工具描述检查覆盖。
+
+---
 
 ## 2.4 实测：二次元服饰 / 饰品补全 + 透明通道硬校验
+
+> ⚠️ 本节是 **2.4.0** 的原始发布记录。其“服饰补全 +9.50pp / 人物覆盖率 42.71% / 右侧白纱全部进入前景”的结论已被真实用户反馈推翻：其中混入了大块沙发、靠垫、枝干背景。**2.4.1 已改为整块颜色审查的保守方案**（见上），本节保留用于追溯，不再代表当前版本。
 
 2.4 只改 **二次元高清档的 alpha 后处理与输出校验**，不新增模型（完整运行时 10.93 GB，与 2.3 相同）；真人、快速档与背景重建流程与 2.3 相同。测试在 `_depth-wallpaper-research/v24` 完成，本轮没有操作真实的用户输出目录。
 

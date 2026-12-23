@@ -1,4 +1,4 @@
-# 景深壁纸 2.4 · DSH 插件
+# 景深壁纸 2.4.1 · DSH 插件
 
 把一张含人物的 **真人照片或二次元插画** 拆成用于 **小米手机景深壁纸** 的两张同尺寸图片：
 
@@ -9,27 +9,29 @@
 
 > **反馈与安全**：遇到 Bug、兼容性问题或想提新功能，请到 [GitHub Issues](https://github.com/Alan839618/dsh-depth-wallpaper/issues/new/choose)（插件弹窗底部也有「反馈问题」入口）；使用问题、心得与作品可以发到 [Discussions](https://github.com/Alan839618/dsh-depth-wallpaper/discussions)。**发现安全漏洞请不要公开提交 Issue**，请使用 [私密漏洞报告](https://github.com/Alan839618/dsh-depth-wallpaper/security/advisories/new)，详见 [SECURITY.md](SECURITY.md)。
 
-> **⚠️ 手机端白底提示（2.4 重点）**：`foreground.png` 是带 alpha 的 **RGBA PNG**，不是白底图。Windows 照片 / 部分相册 / 部分看图软件会用白色或黑色垫着显示透明区，这只是预览效果。手机端请把 `layers.zip` **作为文件**传到手机后解压，在支持双层壁纸的小米主题里用 **文件管理** 选择 `foreground.png` 作为上层 / 前景壁纸；经过相册二次保存、微信 / QQ 以“图片”发送或转成 JPG，都会丢失透明通道并变成白底。详见下文[手机端使用说明](#手机端使用说明)。
+> **⚠️ 手机端白底提示（2.4.1 重点）**：`foreground.png` 是带 alpha 的 **RGBA PNG**，不是白底图。请点结果页的「下载人物层 PNG」保存原始文件，**不要把预览截图或相册另存的图当作人物层**。Windows 照片 / 部分相册 / 部分看图软件会用白色或黑色垫着显示透明区，这只是预览效果。手机端请把 `layers.zip` **作为文件**传到手机后解压，在支持双层壁纸的小米主题里用 **文件管理** 选择 `foreground.png` 作为上层 / 前景壁纸；经过相册二次保存、微信 / QQ 以“图片”发送或转成 JPG，都会丢失透明通道并变成白底。详见下文[手机端使用说明](#手机端使用说明)。
 
-> **⚠️ 资源占用提示（先看，避免惊慌）**：生成时 **内存和 CPU 占用会明显升高**——16 GB 内存的机器实测物理内存会接近占满，Windows 会大量使用页面文件（虚拟内存，`C:\pagefile.sys`），所以**硬盘占用也会临时上涨**；**GPU 利用率偏低是正常的**（高清抠图在 CPU 上跑，SDXL 用 CPU offload 按需把模型搬上显卡），**显存峰值：SDXL 约 3.2–3.6 GB，大图上采样阶段可达约 7.8 GB（8 GB 卡接近占满但能完成）**。完整运行时约 **10.9 GB** 硬盘（2.4 不新增模型）；历史输出不会自动清理（可在「最近生成」里按时间排序、逐条删除）。这不是卡死或泄漏，任务结束后内存会释放。详见 [资源占用与注意事项](#资源占用与注意事项)。
+> **⚠️ 资源占用提示（先看，避免惊慌）**：生成时 **内存和 CPU 占用会明显升高**——16 GB 内存的机器实测物理内存会接近占满，Windows 会大量使用页面文件（虚拟内存，`C:\pagefile.sys`），所以**硬盘占用也会临时上涨**；**GPU 利用率偏低是正常的**（高清抠图在 CPU 上跑，SDXL 用 CPU offload 按需把模型搬上显卡），**显存峰值：SDXL 约 3.2–3.6 GB，大图上采样阶段可达约 7.8 GB（8 GB 卡接近占满但能完成）**。完整运行时约 **10.9 GB** 硬盘（2.4.1 不新增模型）；历史输出不会自动清理（可在「最近生成」里按时间排序、逐条删除）。这不是卡死或泄漏，任务结束后内存会释放。详见 [资源占用与注意事项](#资源占用与注意事项)。
 
-## 2.4 更新了什么（相对 2.3）
+## 2.4.1 更新了什么（相对 2.3）
 
-2.4 聚焦 **二次元服饰 / 饰品完整性** 与 **手机端透明层易用性**；不新增模型，完整运行时仍约 10.9 GB，真人流程不变。
+2.4.1 延续 2.4 的 **透明通道校验** 与 **手机端透明层易用性**，并修复 2.4.0 的服饰 / 饰品补全在真实插图里把沙发靠垫、枝干等背景误并入人物层的问题。不新增模型，完整运行时仍约 10.9 GB，真人流程不变。
 
-| 方面 | 2.3 | 2.4 |
+| 方面 | 2.3 | 2.4.1 |
 | --- | --- | --- |
-| **二次元服饰 / 饰品** | 局部二次抠图主要补回发丝 / 袖摆 / 裙摆；白色纱摆、花饰、流苏、衣带常被留给背景 | 新增 **服饰 / 饰品补全**：在不擦除已抠好发丝的前提下，把紧贴人物、ISNet 有支持、颜色偏浅或低饱和的漏抠衣料 / 饰品并入人物层（白色衣带、纱摆、花饰、流苏等）。1280×2560 二次元样图（高清档）人物覆盖率 **33.2% → 42.7%**（+9.5 个百分点），右侧大面积白纱、其上的花饰与部分流苏被纳入前景 |
+| **二次元服饰 / 饰品** | 局部二次抠图主要补回发丝 / 袖摆 / 裙摆；白色纱摆、花饰、流苏、衣带常被留给背景 | 新增**保守的服饰 / 饰品补全**：在不擦除已抠好发丝的前提下，只把**整块候选区域都以浅色、低饱和为主**且紧贴人物的漏抠衣料 / 饰品并入人物层（白色衣带、纱摆、花饰、流苏等）。1280×2560 二次元样图（高清档）人物覆盖率 **33.2% → 39.7%**（+6.5 个百分点）；右侧白纱、花饰与部分流苏进入前景，同时拒绝了 2.4.0 会误吞的枝干 / 绿色靠垫等背景块（详见下方修复说明） |
 | **透明通道可核查** | 保存后检查 alpha 最小 / 最大值 | 额外要求人物层必须是 `RGBA`；保存后重新打开单文件 **和 ZIP 内的 `foreground.png`** 校验透明通道；`meta.json` 记录 `foregroundAlpha`（全透明 / 半透明 / 不透明占比）；界面显示透明占比，棋盘格改为固定高对比色（不再随主题变浅而像白底） |
 | **手机端指引** | 只写“在相册 / 主题壁纸里使用” | 界面 + ZIP 内《使用说明》明确：ZIP 作为文件传输 → 文件管理解压 → 主题「插入壁纸 → 上层壁纸 / 前景壁纸」用文件管理选 PNG；不要经相册二次保存或微信图片压缩（JPG 会丢 alpha） |
-| **文档** | 介绍里保留多代版本的升级对比 | 本 README 只对比 **2.4 与上一版 2.3**；历史版本细节见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) |
+| **文档** | 介绍里保留多代版本的升级对比 | 本 README 只对比 **2.4.1 与上一稳定版 2.3**；历史版本细节见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) |
 
-**已知边界（如实说明）**：服饰 / 饰品补全属于启发式补全（ISNet 支持域 + 浅色 / 低饱和门控 + 距离门控，只加不擦）。它对白色半透明纱摆、花饰与流苏有效，但 **极细的透明飘带 / 发丝 / 长刀等仍可能漏抠**；也可能把紧贴人物的浅色背景道具（例如浅色玩偶、靠垫、花瓣）一并带入。需要严格边界时可加 `--no-costume-rescue` 关闭该步骤（回到 2.3 的抠图结果）。场景标签只描述可见背景里能识别出的元素，不保证与原图逐像素一致；若对背景有明确想法，仍建议填写「背景描述」。逐像素约定不变：人物层 RGB 与原图一致、遮罩外背景像素不变。实测数据见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+> **2.4.0 → 2.4.1 的关键修复**：2.4.0 的补全只用像素级规则，ISNet 把与人物相接的沙发靠垫、枝干、青绿色器皿也算作物料候选，用户拿到的「人物层」里仍带大片背景，只能再用第三方抠图工具清理。2.4.1 改为**先找候选连通块，再审查整块颜色**：候选块至少 150px，只有中位 Luma ≥ 145 且中位饱和度 ≤ 0.17 才整块计入；2.4.0 的 331 个候选块中，2.4.1 只保留 6 个、拒绝 325 个，顶部枝干与地面不再新增。补全上限也从 20% 收紧到 8%。样图 B / C 的增量分别回落到约 +0.15pp / +0.05pp。
+
+**已知边界（如实说明）**：服饰 / 饰品补全属于启发式补全（ISNet 支持域 + 距离门控 + 像素级浅色粗筛 + 连通块级整块颜色审查，只加不擦）。它对白色半透明纱摆、花饰与流苏有一定效果，但 **极细的透明飘带 / 发丝 / 长刀等仍可能漏抠**；**与人物同色、低饱和的浅色道具仍可能被带入**，不能保证绝对干净。需要严格边界时可加 `--no-costume-rescue` 关闭该步骤（回到 2.3 的抠图结果）。场景标签只描述可见背景里能识别出的元素，不保证与原图逐像素一致；若对背景有明确想法，仍建议填写「背景描述」。逐像素约定不变：人物层 RGB 与原图一致、遮罩外背景像素不变。实测数据见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
 ## 功能细节
 
-- **真正透明的 RGBA 人物层（2.4）**：`foreground.png` 固定为 RGBA PNG，背景区 `alpha=0`；单文件与 ZIP 内副本都会重新打开校验，`meta.json` 的 `foregroundAlpha` 记录透明 / 半透明 / 不透明占比。界面在人物层卡片上显示这些占比，并用高对比棋盘格预览。
-- **二次元服饰 / 饰品补全（2.4）**：高清档在局部二次抠图之后，再把紧贴人物、ISNet 置信度 > 0.45、距离当前 alpha ≤ 0.17×短边（上限 320px）、且颜色偏浅（Luma ≥ 150）或低饱和（Saturation ≤ 0.30）的漏抠区域并入 alpha；只填内部小孔（≤ 2500px），保留手臂 / 发丝之间透出背景的大孔洞；1px 高斯柔化后与原 alpha 取最大值，**不会擦掉任何已抠好的发丝 / 半透明边缘**；总扩张超过画面 20% 时自动放弃。
+- **真正透明的 RGBA 人物层（2.4.1）**：`foreground.png` 固定为 RGBA PNG，背景区 `alpha=0`；单文件与 ZIP 内副本都会重新打开校验，`meta.json` 的 `foregroundAlpha` 记录透明 / 半透明 / 不透明占比。界面在人物层卡片上显示这些占比，并用高对比棋盘格预览。
+- **保守的二次元服饰 / 饰品补全（2.4.1）**：高清档在局部二次抠图之后，先按「ISNet 置信度 > 0.45、距离当前 alpha ≤ 0.17×短边（上限 320px）、颜色偏浅（Luma ≥ 150）或低饱和（Saturation ≤ 0.30）」找候选像素；再把候选像素分连通块，**整块**中位 Luma ≥ 145、中位饱和度 ≤ 0.17、至少 150px 且离主体 2px 以内才纳入。只填内部小孔（≤ 2500px），保留手臂 / 发丝之间透出背景的大孔洞；1px 高斯柔化后与原 alpha 取最大值，**不会擦掉任何已抠好的发丝 / 半透明边缘**；总扩张超过画面 8% 时自动放弃。2.4.0 曾因只做像素级筛选而误吞沙发 / 枝干背景，2.4.1 的整块审查即为修复。
 - **二次元自动局部精修**：ISNet 主体面积 ≥ BiRefNet ×1.30 且漏识区域 ≥0.6% 画面时，自动按人物位置裁出「头部 / 发丝」「袖摆 / 上身」两块局部图重跑 BiRefNet HR 2048，再用等比 letterbox 整图复核，补回被 2048² 压扁漏掉的长发、大袖摆与裙摆；ISNet / BiRefNet 高置信区做距离门控补充与连通域清理，裁剪边羽化。真人 / 未触发的图不受影响；`--no-anime-refine` 可关闭。
 - **场景感知的背景补全**：本地 WD ViT Tagger v3 对「原图 + 人物涂灰图」做场景标签识别，只用白名单里的场景词（樱花、树枝、窗、沙发、东方建筑、花瓣…）作为 SDXL 提示词，并加「no humans / scenery」与人物、衣料负面词；背景清理区还会把紧贴人物的高置信衣物残片一起纳入重画，避免背景被补成衣服。留空背景描述时自动启用；填写了描述仍以用户描述为准；`--no-scene-tags` 可关闭。
 - **高清背景重建**：高清档约 **3MP**（真人 1408×2112、二次元 2048×1472）直接重建，再经 Real-ESRGAN ×2 得到约 **12MP** 细节，缩回原图分辨率；快速档约 **2.5MP** + Real-ESRGAN ×2。背景以「干净低频引导」为弱初始信号（`strength=0.99`），引导中不含人影，避免人形阴影 / 幻觉。
@@ -49,7 +51,7 @@
 | Python | 3.10（`py -3.10` 可在 PATH 中调用，或通过 `-Python` 指定 `python.exe`） |
 | 内存 | **建议 16 GB 及以上**。16 GB 实测可完成 4096×2932 高清，但生成时物理内存会接近占满（见[资源占用](#资源占用与注意事项)）；更高内存更从容，更低内存未验证 |
 | 显卡 | NVIDIA GPU，**8 GB 显存起步**（RTX 5060 Laptop 8 GB 实测 int8 SDXL 峰值约 3.2–3.6 GB；4096×2932 大图的 Real-ESRGAN ×2 上采样阶段 `nvidia-smi` 峰值约 7.8 GB，接近占满但能完成）；更大显存更从容（未实测）；也可 `-CpuOnly` 兼容模式 |
-| 磁盘 | **约 10.93 GB** 完整生成式运行时（本机实测：`venv` 约 5.3 GB、`models` 约 5.62 GB；2.4 不新增模型）；首次安装 / 量化还需数 GB 临时空间与可能的页面文件增长，**建议预留 25–30 GB 可用空间**；历史输出不会自动清理，可在「最近生成」里逐条删除 |
+| 磁盘 | **约 10.93 GB** 完整生成式运行时（本机实测：`venv` 约 5.3 GB、`models` 约 5.62 GB；2.4.1 不新增模型）；首次安装 / 量化还需数 GB 临时空间与可能的页面文件增长，**建议预留 25–30 GB 可用空间**；历史输出不会自动清理，可在「最近生成」里逐条删除 |
 | 网络 | 首次安装下载运行时与模型需要联网；之后推理完全离线 |
 
 ### 步骤
@@ -87,7 +89,7 @@
 
    - 界面：拖入 / 选择图片 → 选“高清重建”或“快速重建” → 选人物类型（自动 / 真人照片 / 二次元）→ 可选填写背景描述 → 开始生成 → 下载人物层 PNG、场景层 PNG 或两层 ZIP。
    - 也可以让助手调用 `depth_wallpaper` 工具，见下。
-   - 二次元高清档会自动做局部精修与服饰 / 饰品补全；2.4 不新增模型、不额外下载权重。
+   - 二次元高清档会自动做局部精修与保守服饰 / 饰品补全；2.4.1 不新增模型、不额外下载权重。
 
 > 本仓库**不包含** `runtime/`（约 10.9 GB 运行时与模型）和任何示例输出；首次使用必须完成第 2 步。模型权重不随代码再分发，而是由安装脚本从原项目 / 公开镜像下载；int8 权重由本机脚本从原 fp16 权重量化为本地派生副本。
 
@@ -183,7 +185,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 ## 背景是怎么重建的
 
-1. **人物软蒙版**：BiRefNet / ISNet 输出软 alpha，保留发丝与半透明边缘。二次元高清档用 ISNet 的主体支持域过滤 BiRefNet 在插画中误认的孤立背景块（如花丛），再在明显漏抠时做局部二次抠图 / 等比构图复核；2.4 追加服饰 / 饰品补全（见上）。
+1. **人物软蒙版**：BiRefNet / ISNet 输出软 alpha，保留发丝与半透明边缘。二次元高清档用 ISNet 的主体支持域过滤 BiRefNet 在插画中误认的孤立背景块（如花丛），再在明显漏抠时做局部二次抠图 / 等比构图复核；2.4.1 使用保守的服饰 / 饰品补全（见上）。
 2. **遮罩**：人物轮廓向外扩约 2.5%（高清）/ 3.5%（快速）；使用距离变换实现 O(N) 圆盘膨胀。人物 + 边缘遮罩 > 94% 时报错。
 3. **干净低频引导**：把原图与遮罩缩到 768px，逐行在左右可见像素之间做颜色插值并做平滑，得到一张不含人物的低频背景引导图。它只用于 SDXL 的弱初始信号（`strength=0.99`），不直接喂原图（避免人形 latent 残留），也不跑 LaMa。
 4. **高分辨率 SDXL**：`StableDiffusionXLInpaintPipeline` 从干净引导开始，在 3MP（高清）/ 2.5MP（快速）整块重建。UNet 是 int8 weight-only；VAE 开启 tiling/slicing。提示词：真人写实、二次元动漫；用户 `prompt` 映射后加到正向提示词。
@@ -202,7 +204,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 > **一句话结论**：生成时**内存、CPU 和硬盘（页面文件）占用都很高，GPU 利用率偏低，这是当前设计的正常表现，不是卡死或内存泄漏**；任务结束后内存会释放（本机实测从 15.8 GB 回落到 5.5 GB，无需重启）。
 
-以下是在本机（**16 GB 内存 + RTX 5060 Laptop 8 GB 显存**）上对一次完整 **4096×2932 二次元插画 · 高清档** 运行的 1 秒间隔采样（2.4 的背景流程与模型和 2.3 相同，仍是同一量级；同一次运行输出校验通过——人物层 RGB 最大差 0、遮罩外背景最大差 0）。
+以下是在本机（**16 GB 内存 + RTX 5060 Laptop 8 GB 显存**）上对一次完整 **4096×2932 二次元插画 · 高清档** 运行的 1 秒间隔采样（2.4.1 的背景流程与模型和 2.3 相同，仍是同一量级；同一次运行输出校验通过——人物层 RGB 最大差 0、遮罩外背景最大差 0）。
 
 | 项目 | 空闲基线 | 运行峰值 | 说明 |
 | --- | ---: | ---: | --- |
@@ -233,7 +235,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 ### 运行时体积
 
-完整运行时约 **10.93 GB**（本机实测：`runtime/venv` 约 5.3 GB，`runtime/models` 约 5.62 GB；插件代码 / 文档本身不到 1 MB）。2.4 与 2.3 相同，没有新增模型。
+完整运行时约 **10.93 GB**（本机实测：`runtime/venv` 约 5.3 GB，`runtime/models` 约 5.62 GB；插件代码 / 文档本身不到 1 MB）。2.4.1 与 2.3 相同，没有新增模型。
 
 - **SDXL UNet int8**：2.45 GB（由 fp16 4.9 GB 量化为 weight-only，并删除 fp16 副本）；同一固定种子、同一 2.5MP 生成输入下，int8 与 fp16 输出平均通道差 0.75/255、PSNR 47.9 dB；SDXL 显存峰值 5.9 GB → 3.6 GB（PyTorch 已分配量）。`scripts/quantize_sdxl.py` 可重新量化，`-NoQuantize` 保留 fp16。
 - 其余模型（BiRefNet HR / Portrait、ISNet Anime、LaMa 回退、Real-ESRGAN、WD ViT Tagger v3、分类器）全部保留；运行时内 `venv` 与 `models` 各约一半。
@@ -244,8 +246,8 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **保持原始分辨率**：两张 PNG 与原图同尺寸（EXIF 方向已校正）。
 - **人物 RGB 零改动**：人物层 RGB 直接来自原图（自动校验最大差 0），只加 alpha 通道。
 - **遮罩外背景逐像素不变**：场景层只在蒙版内部替换；每次任务自动校验遮罩外最大通道差为 0。
-- **真正透明的人物层（2.4）**：输出前校验 `foreground.png` 为 `RGBA`、alpha 覆盖 0..255 且含全透明像素；保存后重新打开单文件与 **ZIP 内的 `foreground.png`** 再验一次；`meta.json` 记录透明 / 半透明 / 不透明占比；界面显示并给出手机端白底提示。
-- **只加不擦的服饰补全（2.4）**：新 alpha 与原 alpha 取最大值，不会擦掉已抠好的发丝 / 半透明边缘；总扩张超过画面 20% 时自动放弃；`--no-costume-rescue` 可关闭。
+- **真正透明的人物层（2.4.1）**：输出前校验 `foreground.png` 为 `RGBA`、alpha 覆盖 0..255 且含全透明像素；保存后重新打开单文件与 **ZIP 内的 `foreground.png`** 再验一次；`meta.json` 记录透明 / 半透明 / 不透明占比；界面显示并给出手机端白底提示。
+- **只加不擦的保守服饰补全（2.4.1）**：新 alpha 与原 alpha 取最大值，不会擦掉已抠好的发丝 / 半透明边缘；连通块必须整体以浅色低饱和为主才纳入；总扩张超过画面 8% 时自动放弃；`--no-costume-rescue` 可关闭。2.4.0 曾因只做像素级筛选而把沙发 / 枝干并入，2.4.1 已修复。
 - **真实软 alpha**：不做硬阈值切边；二次元高清档保留更细的发丝。
 - **大遮挡**：> 48% 且无背景描述会提示检查结果，> 72% 给更明显提示，> 94% 直接报错。
 - **自动回退**：生成式引擎不可用时回退 LaMa 兼容模式；SDXL 意外失败时自动跑 LaMa 回退；`engine=classic` 可强制兼容模式。
@@ -259,7 +261,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 - **极大遮挡仍更难**：> 48% 且无背景描述时，模型需要凭空决定大块内容；建议填写场景描述并检查结果。
 - **原生级分辨率覆盖到约 12MP**：3MP 生成 + ESRGAN ×2 得到约 12MP 细节；对 4096×2932 / 2400×3595 这类常见样图是 1:1 级细节。更大的图（最多 4500 万像素）会先得到约 10–12MP 细节再 Lanczos 放大，不是逐像素原生生成。
 - **自动类型识别**：MobileNetV3 轻量分类器；厚涂、写实系插画、3D 渲染、黑白稿可能被误判为真人。可手动覆盖。
-- **二次元服饰 / 饰品补全的边界（2.4）**：只在高清档生效，基于 ISNet 置信度、浅色 / 低饱和和距离门控；极细的透明飘带、发丝、长刀等仍可能漏抠；可能把紧贴人物的浅色道具（浅色玩偶、靠垫、花瓣）带入前景；需要严格边界时用 `--no-costume-rescue` 关闭。快速档不做这一补全。
+- **二次元服饰 / 饰品补全的边界（2.4.1）**：只在高清档生效，基于 ISNet 置信度、距离门控、浅色 / 低饱和像素粗筛以及**连通块级整块颜色审查**；极细的透明飘带、发丝、长刀等仍可能漏抠；与人物同色、低饱和的浅色道具仍可能被带入前景，不能保证绝对干净；需要严格边界时用 `--no-costume-rescue` 关闭。快速档不做这一补全。
 - **自动抠图针对“显著人物”**；多人合影通常保留所有被识别到的人物；宠物、玩偶、雕像也可能被当主体；人物被严重遮挡、与背景颜色几乎一致或处于超广角边缘时蒙版可能不完整。
 - **删除历史结果不可恢复**：删除会直接移除该次任务目录（人物层、场景层、ZIP、alpha、输入副本、日志、meta），**不进入回收站**；运行中的任务不能删除。正在查看的结果也会显示在下方列表里，可直接删除；删除后回到选图页。
 - **透明 PNG 的显示 / 转码**：`foreground.png` 文件本身是 RGBA；用 Windows 照片、部分相册、微信图片、截图查看时白底 / 黑底只是查看器垫底或被转成 JPG。手机端请按上文[手机端使用说明](#手机端使用说明)用文件管理选择原始 PNG；如果按该方式仍出现白底，请反馈具体的手机主题名、入口和操作步骤。
@@ -284,7 +286,7 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 - **SDXL 模型使用限制**：CreativeML Open RAIL++-M 允许研究 / 商业使用，但附有使用限制条款；再分发或部署时请阅读原许可。本插件只用于本地背景补全，不上传图片、不训练模型。
 - **Real-ESRGAN ONNX 的 FaceFusion 模型卡未声明单独 license**；如果你计划再分发包含该权重的包，请先确认来源。本仓库安装脚本只是从上游下载，不随代码分发权重。
-- 2.4 没有新增模型；服饰 / 饰品补全是现有 BiRefNet + ISNet 输出的后处理。中文 / 英文完整第三方说明见 [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md)。
+- 2.4.1 没有新增模型；服饰 / 饰品补全是现有 BiRefNet + ISNet 输出的后处理。中文 / 英文完整第三方说明见 [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md)。
 
 ## 隐私
 
@@ -314,12 +316,12 @@ depth_wallpaper(image="D:\\图片\\我.jpg", quality="high", prompt="sunny beach
 
 详细数据、硬件环境、校验命令和失败 / 限制记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
-- **2.4 服饰 / 饰品补全（算法）**：`test_costume_rescue.py` **19 项通过**；在 1280×2560 二次元样图上人物覆盖率 33.2% → 42.7%，新纳入白纱 / 花饰 / 部分流苏；只加不擦（原 alpha 无损失）；另一张 4096×2932 二次元样图仅增加 0.25 个百分点，没有吞入天空 / 背景。
-- **2.4 透明通道**：`test_alpha_contract.py` **36 项通过**——人物层单文件与 ZIP 内 `foreground.png` 双重复核为 RGBA、alpha 0..255、含全透明区；ZIP 内副本与磁盘文件字节一致；`foregroundAlpha`（全透明 56.6% / 半透明 1.3% / 不透明 42.1%）写入 `meta.json` 且与 PNG 一致；人物层 RGB / 遮罩外背景最大差均为 0。手机端白底指引写入界面与 ZIP 使用说明。
-- **2.4 端到端**：1280×2560 二次元高清档 10 分 26 秒（测试机同时跑研究任务）；`matteModel` 含服饰 / 饰品补全；遮罩覆盖率 0.5136 → 0.5812；背景自动场景重建的观感仍是 SDXL 推断，不作质量提升声明（详见验证记录）。
-- **2.4 界面 / 回归**：客户端 locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 类检查（120 个 `dw-` 类）通过；扩展后的 UI probe **64 项通过**（原 61 + 3 条 2.4 透明占比 / 白底提示 / 棋盘格断言）；2.3 历史管理 API **47 项通过**；宿主工具描述与两个客户端 slot 在重载后实时读到 2.4 / active。
-- **真实样本基线**：真人高清 2400×3595 4 分 44 秒、4096×2932 二次元高清 4 分 58 秒（2.4 背景流程与 2.3 相同）；资源采样见上表；预览图 [`docs/preview.png`](docs/preview.png) 使用 Pexels / Leeloo The First 真人样图（Pexels License）。
-- 界面截图级验收仍受自动化授权限制（详见 `docs/VERIFICATION.md`）；接口、算法、UI probe 与代码验收为主。
+- **2.4.1 服饰 / 饰品补全（算法）**：`test_costume_rescue.py` **24 项通过**；在 1280×2560 二次元样图上人物覆盖率 33.22% → **39.74%**（+6.52pp；2.4.0 误扩到 42.71%），331 个候选块只保留 6 个、拒绝 325 个；右侧白纱 51.8%→70.0%、顶部枝干区 7.4% 零新增、地面零新增；只加不擦（原 alpha 无损失）；另一张 4096×2932 二次元样图仅 +0.15pp，无天空吞入。
+- **2.4.1 透明通道**：`test_alpha_contract.py` **39 项通过**——人物层单文件与 ZIP 内 `foreground.png` 双重复核为 RGBA、alpha 0..255、含全透明区；ZIP 内副本与磁盘文件字节一致；`foregroundAlpha`（全透明 59.7% / 半透明 0.9% / 不透明 39.4%）写入 `meta.json` 且与 PNG 一致；人物层 RGB / 遮罩外背景（1,500,288 像素）最大差均为 0。UI / ZIP 说明补强“点下载原始 PNG、别用预览截图”。
+- **2.4.1 端到端**：1280×2560 二次元高清档 **10 分 10 秒**（`totalMs=610006`；`matteMs` 含 refine 339.4s）；`meta.version=2.4.1`；`matteModel` 含局部精修与保守服饰补全；遮罩覆盖率 0.5136 → **0.5421**（2.4.0 为 0.5812）；背景自动重建的观感仍是 SDXL 推断，不作质量提升声明（详见验证记录）。
+- **2.4.1 界面 / 回归**：客户端 locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 类检查（120 个 `dw-` 类）通过；UI probe **64 项通过**（含透明占比 / 文件管理提示 / 棋盘格断言）；2.3 历史管理 API **47 项通过**；宿主工具描述与两个客户端 slot 在重载后实时读到 **2.4.1** / active。
+- **真实样本基线**：真人高清 2400×3595 4 分 44 秒、4096×2932 二次元高清 4 分 58 秒（2.4.1 背景流程与 2.3 相同）；资源采样见上表；预览图 [`docs/preview.png`](docs/preview.png) 使用 Pexels / Leeloo The First 真人样图（Pexels License）。
+- 界面截图级验收未在本轮重新进行（详见 `docs/VERIFICATION.md`）；接口、算法、UI probe 与代码验收为主。
 
 ## 开发 / 文件结构
 
@@ -339,7 +341,7 @@ dsh-depth-wallpaper/
 │  ├─ download_parallel.py   并行 Range 下载器
 │  └─ fetch_sdxl.py          下载 SDXL Inpainting fp16
 ├─ docs/
-│  ├─ preview.png            2.4 真人样图预览（Pexels 样图，Pexels License）
+│  ├─ preview.png            2.4 系列真人样图预览（Pexels 样图，Pexels License）
 │  ├─ THIRD_PARTY.md         第三方许可
 │  └─ VERIFICATION.md        验证记录
 ├─ .github/ISSUE_TEMPLATE/   Bug / Feature 反馈表单与安全报告入口
@@ -352,16 +354,16 @@ dsh-depth-wallpaper/
 - `runtime/`、`景深壁纸输出/`、测试图片/输出、`.env` 等已在 `.gitignore` 中排除。
 - 语法检查：`node --check index.js client.js`；`python -m py_compile scripts/pipeline.py scripts/quantize_sdxl.py scripts/download_parallel.py scripts/fetch_sdxl.py`。
 - 本仓库不包含测试用二次元插画（版权归原画师 / 原作方）；公开预览图只使用 Pexels 允许免费使用的真人样图。
-- 2.4 的实现与验证由 DeepSeek Harness AI 助手（lead）在 Alan839618 的机器上完成；详见 `CHANGELOG.md`。
+- 2.4 / 2.4.1 的实现与验证由 DeepSeek Harness AI 助手（lead）在 Alan839618 的机器上完成；详见 `CHANGELOG.md`。
 
 ## English overview
 
-**Depth Wallpaper 2.4** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a genuinely transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. For anime, high-quality jobs automatically re-matte local hair and sleeve crops when BiRefNet clearly under-segments, review the outline with an aspect-preserving letterbox pass, and let a local WD ViT Tagger v3 describe visible scenery (cherry blossoms, window, couch…) to steer SDXL; **version 2.4 adds a costume / accessory rescue pass** that folds attached light-coloured missed pieces (white ties, sheer hems, flower ornaments, tassels) into the person alpha, additive only, and **verifies transparency**: the single `foreground.png` and the copy inside `layers.zip` are reopened and must be RGBA with alpha 0..255; `meta.json` records the transparent / semi / opaque percentages and the UI shows them on a high-contrast checkerboard. Because some viewers show transparency on white, the UI and the ZIP readme explain that `layers.zip` should be sent as a **file**, unzipped on the phone, and `foreground.png` chosen from **Files** in a two-layer theme; Photos / WeChat image compression / JPG conversion drops alpha and turns the cutout white. Everything runs on device — no image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. **Heads-up — this is expected:** generation is heavy on RAM and CPU (physical memory can be nearly full on a 16 GB machine and Windows may grow its page file), GPU utilisation is low by design (matting runs on the CPU and SDXL uses CPU offload), VRAM peaks at about 3.2–3.6 GB for SDXL and up to about 7.8 GB during the 12 MP Real-ESRGAN upscale on large images, and the full runtime takes about 10.9 GB of disk (2.4 adds no model). Recent results can be sorted by time, loaded in pages and deleted one by one together with their job folder. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See the Chinese sections above for details and limitations.
+**Depth Wallpaper 2.4.1** is a local-first DeepSeek Harness plugin for Windows that turns a portrait photo or anime illustration into two aligned layers for Xiaomi depth wallpapers: a genuinely transparent RGBA character layer and a fully reconstructed RGB background layer. It uses BiRefNet / ISNet Anime for matting, a clean person-free row-interpolated low-frequency guide as a weak SDXL init signal, SDXL Inpainting at about 3 MP (High quality) or 2.5 MP (Fast), an int8 weight-only UNet (roughly half the size, near-identical output), Real-ESRGAN ×2 on CUDA to reach native-level detail, Laplace harmonic low-frequency colour harmonization, and distance-field feathering. For anime, high-quality jobs automatically re-matte local hair and sleeve crops when BiRefNet clearly under-segments, review the outline with an aspect-preserving letterbox pass, and let a local WD ViT Tagger v3 describe visible scenery (cherry blossoms, window, couch…) to steer SDXL; **version 2.4.1 adds a conservative costume / accessory rescue pass** that accepts a candidate only when the whole connected component is predominantly light and low-saturation (white ties, sheer hems, flower ornaments, tassels), additive only, avoiding the sofa cushions and branches that 2.4.0 mistook for costume. It also **verifies transparency**: the single `foreground.png` and the copy inside `layers.zip` are reopened and must be RGBA with alpha 0..255; `meta.json` records the transparent / semi / opaque percentages and the UI shows them on a high-contrast checkerboard. Because some viewers show transparency on white, use the **Download person PNG** button (a screenshot is not the transparent file); the ZIP readme explains that `layers.zip` should be sent as a **file**, unzipped on the phone, and `foreground.png` chosen from **Files** in a two-layer theme; Photos / WeChat image compression / JPG conversion drops alpha and turns the cutout white. Everything runs on device — no image or prompt leaves the computer after the initial one-time setup download. Requires Windows, Python 3.10, DSH 0.3.0-rc.4+, and preferably an NVIDIA GPU with 8 GB VRAM. **Heads-up — this is expected:** generation is heavy on RAM and CPU (physical memory can be nearly full on a 16 GB machine and Windows may grow its page file), GPU utilisation is low by design (matting runs on the CPU and SDXL uses CPU offload), VRAM peaks at about 3.2–3.6 GB for SDXL and up to about 7.8 GB during the 12 MP Real-ESRGAN upscale on large images, and the full runtime takes about 10.9 GB of disk (2.4.1 adds no model). Recent results can be sorted by time, loaded in pages and deleted one by one together with their job folder. Run `scripts/setup_runtime.ps1`, then add this folder as a DSH plugin. See the Chinese sections above for details and limitations.
 
 ## 贡献者 / Contributors
 
 - **Alan839618** — 项目作者、维护者
-- **DeepSeek Harness AI 助手（lead）** — 2.0 / 2.1 / 2.2 / 2.3 / 2.4 版实现、样图验证、文档与发布准备（AI 编程助手）
+- **DeepSeek Harness AI 助手（lead）** — 2.0 / 2.1 / 2.2 / 2.3 / 2.4 / 2.4.1 版实现、样图验证、文档与发布准备（AI 编程助手）
 
 > GitHub 的 Contributors 列表按已关联 GitHub 账号的提交作者自动统计；AI 助手没有 GitHub 账号，因此在这里署名致谢。
 

@@ -1,6 +1,34 @@
 # Changelog
 
+## 2.4.1 — 2026-12-23
+
+### Fixed
+
+- **2.4.0 的二次元服饰 / 饰品补全误吞背景（用户实测反馈）**：2.4.0 的 `rescue_anime_costume()` 只用像素级规则（ISNet > 0.45、距离 ≤ 0.17×短边、Luma ≥ 150 或 Saturation ≤ 0.30），在用户 1280×2560 二次元插画上把与人物相接的沙发靠垫、枝干、青绿色器皿也并入人物层。人物覆盖率从 33.22% 膨胀到 42.71%，新增的 9.50 个百分点中大半是背景块，导致用户仍要拿人物层去第三方工具去背景 / 转格式。
+- **改为候选连通块级整块颜色审查**：先按原像素规则找候选块，再要求：块面积 ≥ 150px、中位 Luma ≥ 145、中位饱和度 ≤ 0.17，且位于主体 2px 内，整块才纳入；黄褐枝干、绿色沙发靠垫、青绿色器皿等被整块拒绝（不保留边缘碎屑）。用户样图 331 个候选块中只保留 6 个、拒绝 325 个（97,317 候选像素），覆盖率 **33.22% → 39.74%**（+6.52pp），不再是 42.71%；顶部枝干区域、底部地面均未新增。补全上限由画面 20% 收紧到 **8%**。
+- **“下载原始 PNG，别用截图”提示补强**：界面人物层卡片、插件描述、README / locale 文案明确：请点「下载人物层 PNG」，不要把预览截图或相册另存图拿来用；继续保留单文件与 ZIP 内 `foreground.png` 的 RGBA / alpha 硬校验与透明占比显示。文件本身是 RGBA 透明 PNG，2.4.1 修复的是蒙版把背景并入前景的问题。
+
+### Changed
+
+- **版本与文案升至 2.4.1**：`package.json`、`/api`（`version: "2.4.1"`）、`meta.json`（`version: "2.4.1"`）、ZIP 说明、弹窗 / 徽标文案、插件管理器 locale 描述、`depth_wallpaper` 工具说明、README / CHANGELOG / VERIFICATION / THIRD_PARTY / issue 模板同步；不新增模型，运行时仍约 10.93 GB。
+- **`scripts/pipeline.py`**：`rescue_anime_costume()` 增加整块颜色过滤与诊断字段 `candidateComponents` / `keptComponents` / `rejectedComponents` / `rejectedCandidatePixels` / `componentMinPixels` / `componentMedianLumaMin` / `componentMedianSatMax` / `maxAddedCoverage`；`meta.json` 的 `animeCostumeRescue` 会记录这些值。
+- **README / 验证记录**：把 2.4.0 的“42.7% / 白色纱摆全部补全”结论更正为 2.4.1 的保守结果，并保留 2.4.0 的问题记录供追溯。
+
+### Verification
+
+- `_depth-wallpaper-research/v241/test_costume_rescue.py`：**24 项通过**。合成用例：浅色衣料加入、浅色但高饱和道具整块拒绝、>8% 异常扩张回退、空 ISNet 不改动、原 alpha 无损失；真实用户样图 A：+6.52pp、右侧白纱 51.8%→70.0%、顶部枝干与地面不新增、原实心像素零损失；样图 B：+0.15pp、天空未吞；样图 C：+0.05pp（低于阈值，未应用），无 alpha 损失。
+- `_depth-wallpaper-research/v241/test_alpha_contract.py`：**39 项通过**——2.4.1 端到端输出为 RGBA；alpha 0..255；`foregroundAlpha` 全透明 59.7% / 半透明 0.9% / 不透明 39.4% 与 PNG 实测一致；单文件与 ZIP 内 `foreground.png` 字节一致；透明区合成到洋红 / 绿 / 深色底不产生白色蒙层；2.3 基线实心像素零损失；人物层 RGB 与遮罩外背景最大差 0；ZIP 使用说明包含 2.4.1 文案。
+- **2.4.1 高清端到端**（1280×2560 用户样图，`quality=high`、`subject=anime`、未写背景描述）：`meta.version=2.4.1`；人物覆盖率 **33.22% → 39.74%**；`maskCoverage=0.54215`（2.4.0 为 0.58124）；`foregroundAlpha` 59.7 / 0.9 / 39.4；`matteMs=448155`；`totalMs=610006`（10 分 10 秒）；`sdxlGenMs=69455`、`upscaleMs=45336`、`inpaintSize=[896,1792]`、`sdxlPeakVramMb=3193`；`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`、`outsidePixelsUnchanged=1500288`。
+- 客户端 / 回归：`node --check index.js client.js`、`py_compile`、JSON 解析通过；locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 检查（120 个 `dw-` 类）通过；UI probe **64 项通过**；2.3 历史管理 API **47 项通过**。`docs/VERIFICATION.md` 记录了 2.4.0 问题记录与 2.4.1 修复后的分区数据。
+
+### Known limits
+
+- 仍是启发式后处理，不是新模型；与人物同色、低饱和的浅色道具仍可能被整块带入；极细的透明飘带、发丝、长刀仍可能漏抠。需要严格边界时用 `--no-costume-rescue` 关闭（回到 2.3 的抠图结果）。
+- 手机端透明 PNG 必须保持原始 `.png`；经相册二次保存、微信 / QQ 以“图片”发送或转 JPG 后变成白底属于转码问题，插件无法从已丢失的 alpha 恢复。
+
 ## 2.4.0 — 2026-12-22
+
+> ⚠️ 2.4.0 的【服饰 / 饰品补全】在用户实际样图上误吞沙发靠垫、枝干等背景，已被 **2.4.1** 的整块颜色审查方案取代；以下保留 2.4.0 的原始发布记录。
 
 ### Added
 
