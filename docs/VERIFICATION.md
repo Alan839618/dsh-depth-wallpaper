@@ -1,6 +1,71 @@
-# 验证记录 · 景深壁纸 2.4.1
+# 验证记录 · 景深壁纸 2.4.2
 
-本文件记录 2.4.1、2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.4.2、2.4.1、2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+
+## 2.4.2 实测：二次元衣摆 / 流苏 / 发丝增强
+
+### 目标与 2.4.1 的漏抠定位
+
+2026-12-25 用户要求做 2.4.2 小更新：加强对二次元人物的识别，重点增强服饰、衣角、装饰品、头发的抠出。复核用户 1280×2560 样图的 2.4.1 最终 alpha（覆盖率 39.74%）后，确认三类实际漏抠：
+
+1. **衣角 / 裙摆**：左下与脚边大片深青色长裙拖尾、铺地衣摆完全漏掉；右下裙摆 / 白纱下缘仍有缺口（2.4.1 的浅色补全依赖 ISNet，深色衣料不满足浅色 / 低饱和粗筛）。
+2. **装饰品**：右下白流苏 + 两颗珠子漏掉；ISNet 对该流苏响应接近 0（整块被判成背景），所以依赖 `ISNet>0.45` 的 2.4.1 补全补不到。
+3. **头发**：2.4.1 的 hair crop 固定贴着主体 bbox 最右边取 0.61×短边（上限 1024）；对用户样图旧框为 `(499,382,1280,1163)`，对 4096×2932 宽样图会偏到 `(3072,0,4096,1024)`，漏掉另一侧头发 / 发饰。**只改成居中框也不对**：2.4.2 首轮 E2E（只看居中框）refine 覆盖率从 33.22% 降到 32.61%，右侧头发区域（x 1100–1280, y 340–1650）少了 18,005px。改成**保留旧框 + 新增居中框取并集**后右侧损失归零，但新居中框又会在左肩旁带入 4,375px 背景（x 254–372, y 797–1195，褐色枝干 / 沙发边；见 `centered_crop_added_overlay.jpg`）。最终再加横向保护带：居中框只在头发冠部 15% bbox ±0.15×短边（用户样图为 x 373–1167）内贡献，旧框不受限制。
+
+研究评估了一个动漫特化 ToonOut ONNX 模型（BiRefNet 微调，MIT，470MB）：在用户复杂插图上 raw square 覆盖率 84.65%、letterbox 98.88%，局部裁剪也几乎全白，会严重吞背景，**未纳入 2.4.2**；不新增模型、不改安装脚本 / 随附模型清单。
+
+### 实现（仅二次元高清档，只加不擦）
+
+- **双发丝裁框**：`_plan_anime_hair_crop_legacy` 保持 2.4.1 的右对齐框（0.61×短边、上限 1024）；`_plan_anime_hair_crop` 新增顶部 22% 区域中位 x 居中的框（0.66×短边、上限 1536）；`_plan_anime_hair_center_guard_x` 给居中框一个顶部 15% 区域 bbox ±0.15×短边 的横向保护带（用户 `hairCenterGuardX=[373,1167]`，24px 羽化）。两框与 sleeve、letterbox 一起跑 BiRefNet HR，取并集；居中框贡献再乘保护带。用户样图旧框 `(499,382,1280,1163)`、新框 `(318,376,1163,1221)`；宽图 B 旧框 `(3072,0,4096,1024)`、新框 `(1422,0,2958,1536)`。两 helper 的裁框边长都会 `min(s1,w,h)`，避免短边 512–639 时越界。
+- **`extend_anime_hem()`（衣摆 / 拖尾）**：从主体高度 50% 以下、饱和度 ≥0.25 的已抠 pixels 统计 hue（18 个 20° bin，取计数最多的前 2 个色相，门槛 `max(fg_count*0.004, peak*0.15)`，色相按 0°/360° 环形距离匹配 ±20°）；只吸纳主色、Sat≥0.30、Luma 0.04–0.90、非 base 的 8 连通块；要求面积 `max(1000, 0.00035×W×H)`（1280×2560 实际 1,147px）~ 7% 画面、与 base 2px 相接、质心 y ≥ 主体 bbox 的 78%、块内中位 Sat≥0.30 / Luma 0.08–0.82；预检新增 >10% 或补洞后 >10% 放弃；填 ≤3000px 小孔，1px 高斯后与原 alpha 取 max。`--no-hem-extension` 关闭。
+- **`rescue_anime_ornaments()`（下摆流苏 / 珠串 / 细长挂饰）**：取 Luma≥0.62、Sat≤0.20、非 base 的 8 连通块；seed 需面积 500–20000、高≥40px、高宽比≥1.8、质心 y ≥ 主体 bbox 的 62%、离 base ≤ `clip(0.07×短边,48,160)`px、中位 Luma≥0.65 / Sat≤0.18；再链式吸收 12px 内 80–600px 的亮块（珠子 / 连接件），在已保留饰物 10px 邻域内做 3 次 3×3 闭运算桥接细缝；总新增 ≤2%，1px 高斯后与原 alpha 取 max。`--no-ornament-rescue` 关闭。
+- 顺序：`refine → rescue_anime_costume → extend_anime_hem → rescue_anime_ornaments`；`meta.json` 新增 `animeHemExtension`、`animeOrnamentRescue`，`matteModel` 追加 `同色衣摆延展`、`流苏 / 垂饰回收`。
+
+### A. 隔离蒙版结果（2.4.1 的 refine+rescue 缓存蒙版 + 只加新两步）
+
+目的：在不重跑 BiRefNet 的情况下单独验证 2.4.2 的衣摆 / 流苏两步，输入为 2.4.1 的 `39.74%` 最终 alpha。
+
+| 指标 | 2.4.1 | 仅加衣摆延展 | 再加流苏 / 垂饰回收（2.4.2 新两步） |
+| --- | ---: | ---: | ---: |
+| 人物 alpha>0.5 覆盖率 | 39.74% | 47.83% | **48.03%** |
+| 长裙拖尾 ROI（x 20–300, y 2350–2540） | 0.0% | 81.1% | 82.8% |
+| 右侧流苏 ROI（x 988–1028, y 1853–1982） | 0.0% | 2.2% | **62.2%** |
+| 流苏上珠子 ROI（x 995–1018, y 1803–1847） | 0.0% | 0.0% | **61.1%** |
+| 右上窗帘 / 花枝（x 1095–1175, y 589–744） | 0.0% | 0.0% | 0.0% |
+
+- 衣摆：候选 233 个、接受 **3** 个（89,208 / 163,755 / 8,250px），`addedCoverage=0.0809`，填洞 3,953px；`hueBins=[180–200,200–220]`。左上半身靠垫 ROI 仅因 1px 边缘柔化多 23px（0.014% ROI，没有从衣摆步骤新增）。
+- 流苏：3 个 seed（`(1144,1852,39×73)`、`(988,1853,40×129)` 流苏、`(250,2305,39×109)` 裙摆垂饰），kept 5,400px，`addedCoverage=0.0020`；上衣 / 上半身窗帘被「质心在 62% 以下」排除（早期不加此限制会在右上窗帘 / 花枝误召回，已修正）。
+- 只加不擦：两步之后 `>= base` 全部成立；总扩张 2.4.1 的 39.74% → 48.03%（+8.29pp）。
+- 样图 B（4096×2932 白衣男孩）与 C（4096×2546 海滩人物）：新两步均不触发，alpha 字节不变；B 的下装主色为白色（不饱和）没有调色板，C 有粉色主色但无合格组件。
+
+> 隔离测试把衣摆 / 流苏直接加在 2.4.1 的 stage3 上，方便定位；完整 E2E 会在双发丝框 refine 后的新 alpha 上运行，数值以 B 节为准。
+
+### B. 2.4.2 测试与端到端
+
+- `_depth-wallpaper-research/v242/test_anime_enhancements.py`：**68 项通过**（合成用例 + 真实缓存 + 发丝框 helper；详见上面 A 节与 CHANGELOG）。
+- `_depth-wallpaper-research/v241/test_costume_rescue.py`：**24 项通过**（`rescue_anime_costume` 未改，回归保持；样图 A +6.52pp、B +0.15pp、C 不触发）。
+- `_depth-wallpaper-research/v242/test_alpha_contract.py`：**58 项通过**——2.4.2 E2E `foreground.png` 为 RGBA、alpha 0..255；`foregroundAlpha` 全透明 **51.4%** / 半透明 **0.9%** / 不透明 **47.7%** 与 PNG 实测一致；单文件与 ZIP 内 `foreground.png` 字节一致；透明区合成到洋红 / 绿 / 深色底不产生白色蒙层；2.4.1 的 stage2 / stage3 实心像素零损失；人物层 RGB 最大差 0；遮罩外背景 1,214,189 像素最大差 0；`meta.version=2.4.2`、`animeHemExtension` / `animeOrnamentRescue` / `hairCenterGuardX`、`matteModel` 文案与 ZIP 2.4.2 使用说明齐备。
+- **2.4.2 完整高清 E2E**（用户 1280×2560 样图，`quality=high`、`subject=anime`、未写背景描述）：`meta.version=2.4.2`；`totalMs=749755`（**12 分 30 秒**）；`matteMs=595187`（refine 478.6s，四趟 2048²：legacy hair / centered hair / sleeve / letterbox）；`personCoverage=0.48092`（**48.09%**，2.4.1 为 39.74%，+8.35pp）；`maskCoverage=0.62946`（2.4.1 为 0.54215）；`foregroundAlpha` 全透明 51.4% / 半透明 0.9% / 不透明 47.7%；`inpaintSize=[896,1792]`、`sdxlGenMs=78975`、`upscaleMs=49180`、`harmonizeMs=3666`、`inpaintMs=144611`、`sdxlPeakVramMb=3193`；`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`、`outsidePixelsUnchanged=1214189`；warnings 仍提示人物遮挡面积较大。
+- 2.4.2 E2E 分区对比（2.4.1 最终 alpha → 2.4.2，alpha>0.5 命中率）：长裙拖尾 ROI **0.0% → 82.8%**、右侧流苏 **0.0% → 62.2%**、流苏珠子 **0.0% → 61.1%**；右上窗帘 / 花枝 **0.0% → 0.0%**；顶部枝干区 7.4% → 7.5%（+22px，0.01% ROI）；左上靠垫 30.4% → 30.8%（+534px，0.13% ROI，是居中发丝框保护带后门控 / 柔化的少量残留）；头发 ROI 与 2.4.1 相比 lost=0（head +36、mid +799、right +4、left +127px）。相对 2.4.1 最终 alpha 合计新增 273,764px、未擦除任何实心像素；相对「隔离 hem+orn」多出 1,991px（居中新发丝框 + 保护带的净贡献），未损失任何实心像素。
+- **E2E 过程记录**：`animeRefine.finalCoverage=0.3329`（2.4.1 为 0.3322）；`crops=[hair(499,382,1280,1163), hair_center(318,376,1163,1221), sleeve(640,1019,1280,1659)]`、`hairCenterGuardX=[373,1167]`；`animeCostumeRescue` 候选 327 / 保留 7 / 拒绝 320、`addedCoverage=0.0650`、`filledHolePixels=8339`；`animeHemExtension` 候选 217 / 接受 3、`addedCoverage=0.0809`、`filledHolePixels=3953`、`effectiveComponentMinPixels=1147`；`animeOrnamentRescue` 3 seeds / 5,400px / `addedCoverage=0.0020`（均为本次 E2E 实测；与 A 节缓存隔离测试的 233 候选 / 327 → 7 略有差异，原因是双发丝框改变了 refine 输出）。
+- 端到端输出目录：`_depth-wallpaper-research/v242/e2e_user_high/`；四联预览 `_depth-wallpaper-research/v242/e2e_preview.jpg`（原图 / 人物层棋盘格 / 场景层 / 合成）。背景仍由 SDXL 自动推断，不作质量提升声明；`e2e_preview.jpg` 中背景中下部仍可见生成伪影，合成时被人物层遮住；如需更自然背景可填写场景描述重试。
+- 客户端 / 回归：`node --check index.js client.js`、`py_compile`、JSON 解析通过；locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 检查（120 个 `dw-` 类）通过；UI probe **64 项通过**；2.3 历史管理 API **47 项通过**（均为 2.4.2 代码下重跑）。
+
+**2.4.2 复现**：
+
+```powershell
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v242\test_anime_enhancements.py'
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v242\test_alpha_contract.py'
+& 'runtime\venv\Scripts\python.exe' '_depth-wallpaper-research\v241\test_costume_rescue.py'
+& 'runtime\venv\Scripts\python.exe' 'scripts\pipeline.py' `
+  --input 'D:\deepseek harness\景深壁纸输出\20261222-221324-9f06f1\input.jpg' `
+  --output-dir '_depth-wallpaper-research\v242\e2e_user_high' `
+  --quality high --subject anime
+```
+
+测试文件（`v242/`、`v241/`、`v24/`）与用户样图只保留在研究目录，不入库。
+
+---
 
 ## 2.4.1 实测：修复 2.4.0 的服饰补全误吞背景
 

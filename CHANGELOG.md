@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.4.2 — 2026-12-26
+
+### Added
+
+- **二次元头发 / 衣角 / 服饰 / 饰品增强（高清档）**：在 2.4.1 的整块颜色审查之后新增三步只加不擦的后处理（真人 / 快速档不受影响，不新增模型）：
+  - **发丝裁框（`_plan_anime_hair_crop` + `_plan_anime_hair_crop_legacy` + `_plan_anime_hair_center_guard_x`）**：旧版只有贴着主体 bbox 最右侧取 0.61×短边（上限 1024）的框，在宽图 / 横图上会偏到一侧；2.4.2 **保留旧右对齐框**，再加一个按主体顶部 22% 区域中位 x 居中、放大到 0.66×短边（上限 1536）的新框，两框都跑 BiRefNet HR 后取并集。实测在 1280×2560 样图上只替换成居中框会把右侧头发 / 发饰裁掉（refine 覆盖率 33.22% → 32.61%，右侧头发区域少 18,005px），因此改为双框并行保留旧覆盖；又因居中框会看到左肩旁的枝干 / 沙发（实测多出 4,375px 背景，x 254–372, y 797–1195），用 `hairCenterGuardX`（头发冠部 15% bbox ±0.15×短边）限制居中框的贡献，旧框不受限制。
+  - **同色衣摆 / 拖尾延展（`extend_anime_hem`）**：从人物下半身已抠区域学习主色 hue（只取出现最多的 1–2 个色相区间），只吸纳下半身（质心在主体高度 78% 以下）、与当前 alpha 2px 内相接、中位饱和度 ≥0.30、中位 Luma 0.08–0.82、面积 1000px~7% 画面的同色块；预检 >10% / 补洞后 >11% 放弃，填 ≤3000px 小孔，1px 高斯后与原 alpha 取 max。用于深色长裙拖尾、铺地衣摆等 2.4.1 浅色补全覆盖不到的区域。
+  - **下摆流苏 / 珠串 / 细长挂饰回收（`rescue_anime_ornaments`）**：针对 ISNet 对白色流苏接近 0 响应的情况，取下半身竖直细长（高≥40px、高宽比≥1.8、面积 500–20000px、离主体 ≤ `clamp(7%短边,48,160)px`）、中位亮度 ≥0.65 / 中位饱和度 ≤0.18 的亮块；再串上 12px 内 80–600px 的珠子 / 连接件，局部闭运算桥接细缝；总新增 ≤2%。
+- **开关与诊断**：`--no-hem-extension`、`--no-ornament-rescue`；`meta.json` 新增 `animeHemExtension`（`hueBins`、`acceptedComponents`、`acceptedBoxes`、`addedCoverage`、`filledHolePixels` 等）与 `animeOrnamentRescue`（`seeds`、`seedCount`、`keptPixels`、`addedCoverage` 等）；`matteModel` 会追加 `同色衣摆延展`、`流苏 / 垂饰回收`。
+
+### Changed
+
+- **版本与文案升至 2.4.2**：`package.json`、`/api`、`meta.json`、ZIP 说明、弹窗 / 徽标文案、插件管理器 locale 描述、`depth_wallpaper` 工具说明、README / CHANGELOG / VERIFICATION / THIRD_PARTY / issue 模板与 setup 注释同步；不新增模型，运行时仍约 10.93 GB。
+- **研究评估（未采用）**：试用了动漫特化的 ToonOut（BiRefNet 微调 ONNX，470MB）；在用户 1280×2560 复杂插图上 raw square 覆盖率 84.65%、letterbox 98.88%，局部裁剪同样明显过检，因此不纳入、不改安装脚本 / 第三方模型清单。
+
+### Verification
+
+- `_depth-wallpaper-research/v242/test_anime_enhancements.py`：**68 项通过**。合成用例：下半身同色衣摆延展并拒绝暖色 / 上半身同色靠垫、超大背景触发面积保护、灰度图无主色不改动、色相跨 0°/360°（350°→10°）仍命中；竖直流苏 + 80–600px 珠子链回收，横向 / 上半身 / 大亮块拒绝；发丝裁框（新居中框 + 2.4.1 右对齐 legacy 框 + 居中框保护带 + 极小画布越界夹取）精确断言；真实用户样图（缓存 2.4.1 refine 输出）：`hueBins=[180–200,200–220]`、候选 233 / 接受 3、+8.09pp、填洞 3,953；流苏 3 seeds / kept 5,400px / +0.20pp；总覆盖率 **39.74% → 48.03%**；右上窗帘 / 花枝 0 新增；样图 B / C 均不触发、alpha 字节不变。
+- `_depth-wallpaper-research/v241/test_costume_rescue.py`：**24 项通过**（`rescue_anime_costume` 未改动，回归保持；样图 A +6.52pp、B +0.15pp、C 不触发）。
+- `_depth-wallpaper-research/v242/test_alpha_contract.py`：**58 项通过**——2.4.2 输出为 RGBA PNG、alpha 0..255；`foregroundAlpha` 全透明 51.4% / 半透明 0.9% / 不透明 47.7% 与 PNG 实测一致；单文件与 ZIP 内 `foreground.png` 字节一致；透明区合成到洋红 / 绿 / 深色底不产生白色蒙层；2.4.1 stage2 / stage3 实心像素零损失；人物层 RGB / 遮罩外背景（1,214,189 像素）最大差均为 0；`meta.version=2.4.2`、新诊断字段与 ZIP 2.4.2 使用说明齐备。
+- **2.4.2 高清端到端**（用户 1280×2560，`quality=high`、`subject=anime`、未写背景描述）：`meta.version=2.4.2`；**12 分 30 秒**（`totalMs=749755`；`matteMs=595187`，refine 478.6s，多了一趟居中发丝框）；人物覆盖率 **39.74% → 48.09%**（`personCoverage=0.48092`，+8.35pp）；`maskCoverage=0.62946`（2.4.1 为 0.54215）；`foregroundAlpha` 51.4 / 0.9 / 47.7；`sdxlGenMs=78975`、`upscaleMs=49180`、`harmonizeMs=3666`、`inpaintMs=144611`、`inpaintSize=[896,1792]`、`sdxlPeakVramMb=3193`；`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`、`outsidePixelsUnchanged=1214189`。E2E 长裙拖尾 ROI 0→82.8%、右侧流苏 0→62.2%、珠子 0→61.1%、右上窗帘 / 花枝 0 新增；顶部枝干区仅 +22px、左上靠垫 +534px（保护带后少量门控残留）；发丝区域 lost=0。`e2e_preview.jpg` 四联图已保存；背景仍由 SDXL 推断，不作质量提升声明。
+- 客户端 / 回归：`node --check index.js client.js`、`py_compile`、JSON 解析通过；locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 检查（120 个 `dw-` 类）通过；UI probe **64 项通过**；2.3 历史管理 API **47 项通过**。
+
+### Known limits
+
+- 三项增强仍是启发式后处理，不是新模型：同色衣摆若与背景大件同色且相连可能带入同色背景；垂饰回收只针对**下半身**的竖直浅色细长块（有意排除上半身窗帘 / 花枝的细长亮块），不是所有头饰 / 手持饰品都能补全；发丝裁框只改变局部重抠范围，仍依赖 BiRefNet 识别。极细的透明飘带 / 发丝 / 长刀仍可能漏抠；与人物同色、低饱和的浅色道具仍可能被带入。需要严格边界时可用 `--no-costume-rescue`、`--no-hem-extension`、`--no-ornament-rescue` 分别关闭。
+- 手机端透明 PNG 仍必须保持原始 `.png`；经相册二次保存、微信 / QQ 以“图片”发送或转 JPG 后变成白底属于转码问题，插件无法从已丢失的 alpha 恢复。
+
 ## 2.4.1 — 2026-12-23
 
 ### Fixed

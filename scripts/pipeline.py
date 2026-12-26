@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.4.1 双层图片生成流水线。
+"""景深壁纸 2.4.2 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -25,7 +25,18 @@
     纱摆、花饰、流苏并入 alpha（只加不擦）；2.4.1 起要求候选连通块整体
     以浅色低饱和为主，拒绝 2.4.0 会误吞的枝干 / 沙发靠垫 / 青绿色器皿；
   - 输出后重新打开 foreground.png 与 ZIP 内的 foreground.png，校验 RGBA 模式、
-    alpha 0..255 且含全透明像素；meta 记录透明 / 半透明 / 不透明占比。
+     alpha 0..255 且含全透明像素；meta 记录透明 / 半透明 / 不透明占比。
+
+2.4.2 二次元服饰 / 衣角 / 饰品 / 头发增强：
+  - 头发：保留 2.4.1 的右对齐发丝框，再加一个按主体顶部中位位置居中、放大
+    的新发丝框（0.66×短边，上限 1536）；两个框都跑 BiRefNet HR 后取并集，
+    既保留旧覆盖，又补上居中框多覆盖的左侧 / 上方发丝与发饰；
+  - 衣角 / 服饰：新增「同色衣摆延展」——从人物下半身的主色 hue 出发，把
+    相接的深色长裙拖尾、铺地衣摆、下摆布片补回 alpha（质心须在下半身，
+    不用 ISNet、不增加背景暖色）；
+  - 饰品：新增「流苏 / 垂饰回收」——专门回收下半身竖直细长、浅色低饱和、
+    离主体较近的流苏 / 珠串 / 细长挂饰（即使 ISNet 完全没响应）；
+  - 以上全部只加不擦，分别有 --no-hem-extension / --no-ornament-rescue。
 
 2.1 背景流程（2.2 沿用）：
   - 干净底色引导：用人物周围可见背景做行插值，得到不含人影的低频引导图；
@@ -507,6 +518,63 @@ def _crop_edge_window(h: int, w: int, ramp: int, left: bool, right: bool, top: b
     return wy[:, None] * wx[None, :]
 
 
+def _plan_anime_hair_crop(main: np.ndarray, w: int, h: int) -> tuple[int, int, int, int]:
+    """2.4.2：按主体顶部 22% 区域的实际中位 x 规划“居中”发丝裁剪框。
+
+    旧版把发丝裁剪贴到主体 bbox 的最右侧，在横图 / 宽图（例如双手举过头顶）
+    上会整体偏到右边，只裁到一侧头发和发饰。这里以头顶带中位 x 居中，并把
+    框从 0.61×短边（上限 1024）放大到 0.66×短边（上限 1536）；与 2.4.1 的
+    legacy 右对齐发丝框同时使用（两者取并集），避免单独用居中框时丢掉右侧
+    发丝。贴边时夹到画面内。返回 (x0, y0, x1, y1)。
+    """
+    ys, xs = np.where(main)
+    bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    top_h = max(1, by1 - by0)
+    top_end = by0 + max(1, int(round(0.22 * top_h)))
+    _, top_xs = np.where(main[by0:top_end])
+    head_cx = float(np.median(top_xs)) if top_xs.size else float((bx0 + bx1) / 2)
+    s1 = int(np.clip(round(min(w, h) * 0.66), 640, 1536))
+    s1 = min(s1, w, h)
+    x0 = int(np.clip(round(head_cx - s1 / 2.0), 0, max(0, w - s1)))
+    y0 = max(0, min(h - s1, by0 - int(round(0.08 * s1))))
+    return (x0, y0, x0 + s1, y0 + s1)
+
+
+def _plan_anime_hair_crop_legacy(main: np.ndarray, w: int, h: int) -> tuple[int, int, int, int]:
+    """2.4.1 的右对齐发丝裁剪框（0.61×短边、上限 1024）。
+
+    2.4.2 保留这个框与新的居中框一起跑：在 1280×2560 样图上，只改用居中框会
+    把右侧头发 / 发饰裁掉，实测 refine 覆盖率从 33.22% 降到 32.61%。两者取并集
+    既保留旧覆盖，又补上居中框多覆盖的左侧与上方发丝。
+    """
+    ys, xs = np.where(main)
+    bx1, by0, by1 = int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+    edge_margin = 0.35 * min(w, h)
+    right = w if (w - bx1) <= edge_margin else min(w, bx1 + int(round(0.04 * w)))
+    s1 = int(np.clip(round(min(w, h) * 0.61), 512, 1024))
+    s1 = min(s1, w, h)
+    x0 = max(0, right - s1)
+    y0 = max(0, min(h - s1, by0 - int(round(0.08 * s1))))
+    return (x0, y0, x0 + s1, y0 + s1)
+
+
+def _plan_anime_hair_center_guard_x(main: np.ndarray, w: int, h: int) -> tuple[int, int]:
+    """2.4.2：居中发丝框的横向保护范围（头发冠部 15% 区域 bbox ± 0.15×短边）。
+
+    居中发丝框比旧框更靠左，会顺带看到左肩旁边的枝干 / 沙发边缘。实测只换居中框
+    时，用户样图在小臂 / 沙发旁的左侧多出 4,375px（x 254–372, y 797–1195）背景。
+    这里只让居中框在头发冠部横向范围外扩 0.15×短边内生效；旧的右对齐框不受影响。
+    """
+    ys, xs = np.where(main)
+    bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    top_end = by0 + max(1, int(round(0.15 * (by1 - by0))))
+    _, top_xs = np.where(main[by0:top_end])
+    if not top_xs.size:
+        return (0, w)
+    margin = int(round(0.15 * min(w, h)))
+    return (max(0, int(top_xs.min()) - margin), min(w, int(top_xs.max()) + 1 + margin))
+
+
 def refine_anime_alpha(
     im: Image.Image,
     alpha_img: Image.Image,
@@ -561,30 +629,35 @@ def refine_anime_alpha(
     amain = alab == (int(np.argmax(asizes[1:])) + 1) if an else (a > 0.5)
     ys, xs = np.where(amain)
     bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-    # 主体贴近画面右缘（尤其竖图）时把裁剪贴到右缘，否则只留 4% 边距。
+    # 主体贴近画面右缘（尤其竖图）时把“袖摆”裁剪贴到右缘，否则只留 4% 边距。
     edge_margin = 0.35 * min(w, h)
     right = w if (w - bx1) <= edge_margin else min(w, bx1 + int(round(0.04 * w)))
-    # 头部/发丝裁剪：贴着人物主体上沿，边长 0.61×短边
-    s1 = int(np.clip(round(min(w, h) * 0.61), 512, 1024))
-    x0 = max(0, right - s1)
-    y0 = max(0, min(h - s1, by0 - int(round(0.08 * s1))))
-    head_box = (x0, y0, x0 + s1, y0 + s1)
+    # 头部/发丝裁剪（2.4.2）：保留 2.4.1 的右对齐框，再加一个按主体顶部居中、
+    # 放大的新框；两块都跑 BiRefNet HR 后取并集，避免单独换居中框丢掉右侧发丝。
+    legacy_hair_box = _plan_anime_hair_crop_legacy(amain, w, h)
+    center_hair_box = _plan_anime_hair_crop(amain, w, h)
+    center_guard_x = _plan_anime_hair_center_guard_x(amain, w, h)
+    crop_plan: list[tuple[str, tuple[int, int, int, int]]] = []
+    if legacy_hair_box == center_hair_box:
+        crop_plan.append(("hair", center_hair_box))
+    else:
+        crop_plan.append(("hair", legacy_hair_box))
+        crop_plan.append(("hair_center", center_hair_box))
     # 袖摆/上身裁剪：主体高度 29% 处，边长 0.5×短边
     s2 = int(np.clip(round(min(w, h) * 0.5), 480, 900))
     x0b = max(0, right - s2)
     y0b = max(0, min(h - s2, by0 + int(round(0.29 * (by1 - by0)))))
     sleeve_box = (x0b, y0b, x0b + s2, y0b + s2)
-    info["crops"] = [
-        {"kind": "hair", "box": [int(v) for v in head_box]},
-        {"kind": "sleeve", "box": [int(v) for v in sleeve_box]},
-    ]
-    log(f"anime refine boxes: hair={head_box} sleeve={sleeve_box}")
+    crop_plan.append(("sleeve", sleeve_box))
+    info["crops"] = [{"kind": kind, "box": [int(v) for v in box]} for kind, box in crop_plan]
+    info["hairCenterGuardX"] = [int(center_guard_x[0]), int(center_guard_x[1])]
+    log("anime refine boxes: " + " ".join(f"{kind}={box}" for kind, box in crop_plan))
 
     progress("matte_refine", 0.14, "正在对二次元人物的发丝与袖摆做局部二次抠图…")
     sess = _birefnet_new_session(birefnet_path)
     try:
         u = a.copy()
-        for name, box in (("hair", head_box), ("sleeve", sleeve_box)):
+        for name, box in crop_plan:
             crop = im.crop(box)
             arr = np.asarray(crop.resize((2048, 2048), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
             ca = _birefnet_infer(sess, arr)
@@ -598,6 +671,18 @@ def refine_anime_alpha(
             )
             full = np.zeros((h, w), dtype=np.float32)
             full[box[1] : box[3], box[0] : box[2]] = ca * win
+            if name == "hair_center":
+                # 2.4.2：只允许居中发丝框在头发冠部 ± 0.15×短边 的横向范围内贡献；
+                # 避免它把左肩旁的枝干 / 沙发边缘一并带进前景。旧 hair 框不受限制。
+                gx0, gx1 = center_guard_x
+                span = np.zeros(w, dtype=np.float32)
+                span[gx0:gx1] = 1.0
+                ramp = int(min(24, max(1, (gx1 - gx0) // 4)))
+                if gx0 > 0:
+                    span[gx0 : gx0 + ramp] = np.linspace(0.0, 1.0, ramp, endpoint=False)
+                if gx1 < w:
+                    span[gx1 - ramp : gx1] = np.linspace(1.0, 0.0, ramp)
+                full *= span[None, :]
             u = np.maximum(u, full)
             log(f"anime refine crop {name}: box={box} mean={float(ca.mean()):.4f}")
 
@@ -798,6 +883,392 @@ def rescue_anime_costume(
     log(
         f"anime costume rescue: base={base.mean():.4f} +{added_cov:.4f} "
         f"gate={gate} holePx={hole_pixels} {info['seconds']}s"
+    )
+    return out_img, info
+
+
+# ---------------------------------------------------------------------------
+# 二次元服饰 / 衣角 / 饰品增强（2.4.2）
+# ---------------------------------------------------------------------------
+def extend_anime_hem(
+    im: Image.Image,
+    alpha_img: Image.Image,
+    enabled: bool = True,
+) -> tuple[Image.Image, dict]:
+    """2.4.2：按「下装主色」延展下摆 / 裙摆 / 拖尾（只加不擦）。
+
+    2.4.1 的服饰补全只回收浅色低饱和小块，像深青色长裙拖尾、铺在脚边的
+    衣摆这类与背景同处画面下半部的大块衣料仍然容易漏掉。这里不再使用
+    ISNet（它在这类拖尾上的置信度通常很低），而是：
+
+      * 从人物**下半身**的已抠出区域统计主色 hue（只取出现最多的 1~2 个
+        色相区间，避免把肤色 / 花瓣 / 木质背景的暖色也当成衣料）；
+      * 只沿这些主色，找与当前人物 alpha 相接（2px 容差）、质心位于
+        下半身带（主体 bbox 高度的 78% 以下）的同色连通块；
+      * 单块面积 1000px ~ 7% 画面（防止把整片海洋 / 天空吞掉），块内
+        中位饱和度 >=0.30、中位亮度 0.08~0.82；
+      * 总新增不超过画面 10%，只补小孔（<=3000px），再与原 alpha 取最大值。
+
+    典型的受益对象：长裙拖尾、铺地衣摆、下摆垂带。暖色的枝干 / 地板 /
+    桌面不在「下装主色」里，不会被带入；上半身的同色靠垫 / 窗帘因为
+    质心不落在下半身带也会被排除。仍是启发式：若下装主色本身与背景
+    大件同色且相连，可能把同色背景带入，此时可用 --no-hem-extension 关闭。
+    """
+    t0 = time.perf_counter()
+    a = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0
+    base = a > 0.5
+    info: dict = {
+        "enabled": bool(enabled),
+        "triggered": False,
+        "palettePixels": 0,
+        "hueBins": [],
+        "hueMarginDeg": 20,
+        "minSaturation": 0.30,
+        "componentMinPixels": 1000,
+        "componentMaxFraction": 0.07,
+        "lowerBandFraction": 0.78,
+        "maxAddedCoverage": 0.10,
+        "seconds": 0.0,
+    }
+    if not enabled or not base.any():
+        return alpha_img, info
+
+    H, W = a.shape
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx = rgb.max(axis=2)
+    mn = rgb.min(axis=2)
+    delta = mx - mn
+    hue = np.zeros_like(mx)
+    nz = delta > 1e-6
+    m = (mx == r) & nz
+    hue[m] = ((g[m] - b[m]) / delta[m]) % 6
+    m = (mx == g) & nz
+    hue[m] = (b[m] - r[m]) / delta[m] + 2
+    m = (mx == b) & nz
+    hue[m] = (r[m] - g[m]) / delta[m] + 4
+    hue = (hue * 60.0) % 360.0
+    sat = np.where(mx > 0, delta / np.maximum(mx, 1e-6), 0.0)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+
+    main_lab, main_n = ndimage.label(base)
+    if not main_n:
+        return alpha_img, info
+    main_sizes = np.bincount(main_lab.ravel(), minlength=main_n + 1)
+    main = main_lab == (int(np.argmax(main_sizes[1:])) + 1)
+    ys_main, _ = np.where(main)
+    by0, by1 = int(ys_main.min()), int(ys_main.max())
+    y_band = by0 + 0.78 * (by1 - by0)
+    info["lowerBandY"] = int(round(y_band))
+
+    # 「下装主色」只从人物下半部分的已抠出像素学习；上半身的发色、肤色、
+    # 头饰以及背景花枝不参与调色板。
+    yy_grid = np.arange(H, dtype=np.float32)[:, None]
+    palette_region = yy_grid >= (by0 + 0.50 * (by1 - by0))
+    fg = base & palette_region & (sat >= 0.25) & (luma >= 0.08) & (luma <= 0.85)
+    fg_count = int(fg.sum())
+    info["palettePixels"] = fg_count
+    if fg_count < 500:
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+    hist, edges = np.histogram(hue[fg], bins=18, range=(0.0, 360.0))
+    peak = int(hist.max())
+    # 只取计数最多的两个色相（色环上可能跨越 0°/360° 的也按环形距离处理），
+    # 避免下半身少量肤色 / 背景暖色也进入调色板。
+    threshold = max(fg_count * 0.004, peak * 0.15)
+    ranked = sorted(range(len(hist)), key=lambda i: int(hist[i]), reverse=True)
+    active = [i for i in ranked if hist[i] >= threshold][:2]
+    info["hueBins"] = [
+        {"from": int(edges[i]), "to": int(edges[i + 1]), "pixels": int(hist[i])}
+        for i in active
+    ]
+    if not active:
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    margin = 20.0
+    in_hue = np.zeros_like(base)
+    for i in active:
+        lo, hi = float(edges[i]), float(edges[i + 1])
+        center = (lo + hi) / 2.0
+        half = (hi - lo) / 2.0 + margin
+        ring_dist = np.abs(((hue - center + 180.0) % 360.0) - 180.0)
+        in_hue |= ring_dist <= half
+    cand = (
+        in_hue
+        & (sat >= 0.30)
+        & (luma >= 0.04)
+        & (luma <= 0.90)
+        & (~base)
+    )
+    if not cand.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    comp_lab, comp_n = ndimage.label(cand, structure=np.ones((3, 3)))
+    sizes = np.bincount(comp_lab.ravel(), minlength=comp_n + 1)
+    area_min = max(1000, int(round(0.00035 * W * H)))
+    info["effectiveComponentMinPixels"] = area_min
+    area_max = 0.07 * W * H
+    near_base = ndimage.binary_dilation(base, iterations=2)
+    keep = np.zeros((H, W), dtype=bool)
+    rejected = 0
+    accepted_boxes = []
+    for cid in range(1, comp_n + 1):
+        area = int(sizes[cid])
+        if area < area_min or area > area_max:
+            rejected += 1
+            continue
+        m = comp_lab == cid
+        ys, xs = np.where(m)
+        if float(ys.mean()) < y_band:
+            rejected += 1
+            continue
+        if not bool((m & near_base).any()):
+            rejected += 1
+            continue
+        med_sat = float(np.median(sat[m]))
+        med_luma = float(np.median(luma[m]))
+        if med_sat < 0.30 or med_luma < 0.08 or med_luma > 0.82:
+            rejected += 1
+            continue
+        keep |= m
+        accepted_boxes.append(
+            {
+                "box": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
+                "pixels": area,
+                "medianSaturation": round(med_sat, 2),
+                "medianLuma": round(med_luma, 2),
+            }
+        )
+    info.update(
+        {
+            "candidateComponents": int(comp_n),
+            "acceptedComponents": len(accepted_boxes),
+            "rejectedComponents": int(rejected),
+            "acceptedBoxes": accepted_boxes,
+        }
+    )
+    if not keep.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+    pre_added = float((keep & ~base).mean())
+    if pre_added > 0.10:
+        info["reason"] = "component-cap"
+        info["rawAddedCoverage"] = round(pre_added, 4)
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        log(f"anime hem extension skipped: raw added={pre_added:.4f}")
+        return alpha_img, info
+
+    merged = base | keep
+    filled = ndimage.binary_fill_holes(merged)
+    holes = filled & ~merged
+    lab_h, n_h = ndimage.label(holes)
+    filled_pixels = 0
+    if n_h:
+        h_sizes = np.bincount(lab_h.ravel(), minlength=n_h + 1)
+        keep_h = np.zeros(n_h + 1, dtype=bool)
+        for cid in range(1, n_h + 1):
+            if h_sizes[cid] <= 3000:
+                keep_h[cid] = True
+        kept_h = keep_h[lab_h]
+        filled_pixels = int(kept_h.sum())
+        merged = merged | kept_h
+    added_cov = float((merged & ~base).mean())
+    if added_cov > 0.10:
+        info["reason"] = "cap"
+        info["rawAddedCoverage"] = round(added_cov, 4)
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        log(f"anime hem extension skipped after hole fill: added={added_cov:.4f}")
+        return alpha_img, info
+
+    soft = ndimage.gaussian_filter(merged.astype(np.float32), sigma=1.0)
+    soft = np.clip((soft - 0.20) / 0.60, 0.0, 1.0)
+    out = np.maximum(a, soft)
+    added_cov = float((out > 0.5).mean() - base.mean())
+    if added_cov < 0.0008:
+        info["reason"] = "below-min"
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    info.update(
+        {
+            "triggered": True,
+            "addedCoverage": round(added_cov, 4),
+            "filledHolePixels": filled_pixels,
+            "seconds": round(time.perf_counter() - t0, 2),
+        }
+    )
+    out_img = Image.fromarray(np.clip(out * 255.0, 0, 255).round().astype(np.uint8), "L")
+    log(
+        f"anime hem extension: base={base.mean():.4f} +{added_cov:.4f} "
+        f"bands={[(p['from'], p['to']) for p in info['hueBins']]} "
+        f"components={len(accepted_boxes)} holes={filled_pixels} {info['seconds']}s"
+    )
+    return out_img, info
+
+
+def rescue_anime_ornaments(
+    im: Image.Image,
+    alpha_img: Image.Image,
+    enabled: bool = True,
+) -> tuple[Image.Image, dict]:
+    """2.4.2：回收下摆垂挂的浅色流苏 / 珠串 / 细长挂饰（只加不擦）。
+
+    2.4.1 的服饰补全依赖 ISNet > 0.45；真实插画里白色流苏、珠串常被
+    ISNet 判成背景（例如用户样图右侧流苏的 ISNet 响应接近 0），因此
+    一直补不回来。这里针对「下半身、竖直细长、浅色低饱和、离主体较近」
+    的独立小块做定向回收：
+
+      * 亮度 >=0.62、饱和度 <=0.20 的像素（不含已抠区域）；
+      * 连通块高度 >=40px、高宽比 >=1.8、面积 500~20000px、质心位于
+        主体高度 62% 以下、离主体 <= 0.07×短边（上限 160px）；
+      * 块内中位亮度 >=0.65、中位饱和度 <=0.18；
+      * 再串上 12px 内的微小亮块（珠串 / 连接件，80~600px），
+        用轻量闭运算桥接珠串与流苏之间的细缝；
+      * 总新增不超过画面 2%，只补小孔，最终与原 alpha 取最大值。
+
+    只用于下半身垂饰：不再把上半身的同色窗帘 / 花枝算进来（实验里
+    上半身候选正是先前的误召回）。开关：--no-ornament-rescue。
+    """
+    t0 = time.perf_counter()
+    a = np.asarray(alpha_img.convert("L"), dtype=np.float32) / 255.0
+    base = a > 0.5
+    info: dict = {
+        "enabled": bool(enabled),
+        "triggered": False,
+        "brightLumaMin": 0.62,
+        "maxSaturation": 0.20,
+        "minHeightPx": 40,
+        "minAspect": 1.8,
+        "componentMinPixels": 500,
+        "componentMaxPixels": 20000,
+        "maxAddedCoverage": 0.02,
+        "seconds": 0.0,
+    }
+    if not enabled or not base.any():
+        return alpha_img, info
+    H, W = a.shape
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+    mx = rgb.max(axis=2)
+    mn = rgb.min(axis=2)
+    delta = mx - mn
+    sat = np.where(mx > 0, delta / np.maximum(mx, 1e-6), 0.0)
+    luma = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+    main_lab, main_n = ndimage.label(base)
+    if not main_n:
+        return alpha_img, info
+    main_sizes = np.bincount(main_lab.ravel(), minlength=main_n + 1)
+    main = main_lab == (int(np.argmax(main_sizes[1:])) + 1)
+    ys_main, xs_main = np.where(main)
+    by0, by1 = int(ys_main.min()), int(ys_main.max())
+    y_band = int(by0 + 0.62 * (by1 - by0))
+    gate = int(np.clip(round(0.07 * min(H, W)), 48, 160))
+    info["lowerBandY"] = y_band
+    info["gatePx"] = gate
+
+    dist = ndimage.distance_transform_edt(~base)
+    bright = (luma >= 0.62) & (sat <= 0.20) & (~base)
+    if not bright.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+    lab, n = ndimage.label(bright, structure=np.ones((3, 3)))
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    keep = np.zeros((H, W), dtype=bool)
+    seeds = []
+    for cid in range(1, n + 1):
+        area = int(sizes[cid])
+        if area < 500 or area > 20000:
+            continue
+        m = lab == cid
+        ys, xs = np.where(m)
+        bw = int(xs.max() - xs.min() + 1)
+        bh = int(ys.max() - ys.min() + 1)
+        if bh < 40 or bh < 1.8 * bw:
+            continue
+        if float(ys.mean()) < y_band:
+            continue
+        min_dist = float(dist[m].min())
+        if min_dist > gate:
+            continue
+        med_l = float(np.median(luma[m]))
+        med_s = float(np.median(sat[m]))
+        if med_l < 0.65 or med_s > 0.18:
+            continue
+        keep |= m
+        seeds.append(
+            {
+                "box": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
+                "pixels": area,
+                "minDistance": round(min_dist, 1),
+                "medianLuma": round(med_l, 2),
+                "medianSaturation": round(med_s, 2),
+            }
+        )
+    info["seedCount"] = len(seeds)
+    info["seeds"] = seeds
+    if not keep.any():
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    # 串上流苏附近的珠子 / 连接件：只接受很小的亮块，且必须紧邻已保留部分。
+    for _ in range(3):
+        dk = ndimage.distance_transform_edt(~keep)
+        grew = 0
+        for cid in range(1, n + 1):
+            if bool((lab == cid)[keep].any()):
+                continue
+            area = int(sizes[cid])
+            if area < 80 or area > 600:
+                continue
+            m = lab == cid
+            if float(dk[m].min()) > 12.0:
+                continue
+            if float(dist[m].min()) > gate + 20:
+                continue
+            if float(luma[m].mean()) < 0.62 or float(sat[m].mean()) > 0.20:
+                continue
+            keep |= m
+            grew += area
+        if not grew:
+            break
+    pre_added = float((keep & ~base).mean())
+    if pre_added > 0.02:
+        info["reason"] = "cap"
+        info["rawAddedCoverage"] = round(pre_added, 4)
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    merged = base | keep
+    # 珠串 / 流苏之间常有 5~8px 的细线或间隙：做 3 次 3×3 闭运算桥接，避免
+    # 人物层里出现悬浮的流苏碎片；2.4.2 最终只允许闭运算在已验证饰物附近
+    # （10px 内）生效，避免对人物其他轮廓做无关的小孔填充。
+    closed = ndimage.binary_closing(merged, structure=np.ones((3, 3)), iterations=3)
+    near_kept = ndimage.binary_dilation(keep, iterations=10)
+    merged = merged | (closed & near_kept)
+    soft = ndimage.gaussian_filter(merged.astype(np.float32), sigma=1.0)
+    soft = np.clip((soft - 0.20) / 0.60, 0.0, 1.0)
+    out = np.maximum(a, soft)
+    added_cov = float((out > 0.5).mean() - base.mean())
+    if added_cov > 0.02:
+        info["reason"] = "cap"
+        info["rawAddedCoverage"] = round(added_cov, 4)
+        info["seconds"] = round(time.perf_counter() - t0, 2)
+        return alpha_img, info
+
+    info.update(
+        {
+            "triggered": True,
+            "addedCoverage": round(added_cov, 4),
+            "keptPixels": int(keep.sum()),
+            "seconds": round(time.perf_counter() - t0, 2),
+        }
+    )
+    out_img = Image.fromarray(np.clip(out * 255.0, 0, 255).round().astype(np.uint8), "L")
+    log(
+        f"anime ornament rescue: base={base.mean():.4f} +{added_cov:.4f} "
+        f"seeds={len(seeds)} keptPx={int(keep.sum())} {info['seconds']}s"
     )
     return out_img, info
 
@@ -1553,15 +2024,16 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.4.1）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.4.2）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
             f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
-            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4.1 会保守补全",
-            "    紧贴人物、整块以浅色低饱和为主的衣带 / 纱摆 / 花饰 / 流苏（只加不擦）。",
+            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4.2 会保守补全",
+            "    紧贴人物、整块以浅色低饱和为主的衣带 / 纱摆 / 花饰 / 流苏（只加不擦），",
+            "    并按人物下半身主色延展同色衣摆 / 拖尾，再回收下摆的流苏 / 珠串（同样只加不擦）。",
             "    2.4.1 已修复 2.4.0 把沙发靠垫、枝干等背景误并入人物层的问题。",
             "    未填写背景描述时，会自动识别可见背景里的场景元素（樱花、窗、沙发…）来约束补全。",
             "",
@@ -1624,6 +2096,9 @@ def main() -> int:
     # 2.4 起二次元服饰 / 饰品补全：只对高清档（BiRefNet HR + ISNet 双模型）生效；
     # 2.4.1 使用整块颜色审查的保守策略，避免吞入背景。
     parser.add_argument("--no-costume-rescue", action="store_true")
+    # 2.4.2：同色衣摆延展与下摆流苏 / 垂饰回收（只对二次元高清档生效）。
+    parser.add_argument("--no-hem-extension", action="store_true")
+    parser.add_argument("--no-ornament-rescue", action="store_true")
     args = parser.parse_args()
 
     if ort is None:
@@ -1731,8 +2206,43 @@ def main() -> int:
                 matte_label = matte_label + " + 服饰 / 饰品补全"
                 matte_cost += float(costume_info.get("seconds", 0.0)) * 1000.0
                 log(f"anime costume rescue applied: +{costume_info.get('addedCoverage')} coverage")
+
+        # 2.4.2：同色系下摆 / 裙摆 / 拖尾延展（只加不擦）。2.4.1 的浅色补全
+        # 只覆盖浅色低饱和小块；深青色拖尾、铺地衣摆由「下装主色」延展找回。
+        hem_info: dict = {"enabled": False, "triggered": False}
+        if (
+            not precomputed_alpha
+            and not args.no_hem_extension
+            and subject_resolved == "anime"
+            and matte_kind == "birefnet"
+            and support_img is not None
+        ):
+            progress("matte_refine", 0.315, "正在按人物下装主色延展长裙拖尾与衣摆…")
+            hem_alpha, hem_info = extend_anime_hem(im, alpha_img, enabled=True)
+            if hem_info.get("triggered"):
+                alpha_img = hem_alpha
+                matte_label = matte_label + " + 同色衣摆延展"
+                matte_cost += float(hem_info.get("seconds", 0.0)) * 1000.0
+                log(f"anime hem extension applied: +{hem_info.get('addedCoverage')} coverage")
+
+        # 2.4.2：回收下摆垂挂的浅色流苏 / 珠串 / 细长挂饰（只加不擦）。
+        ornament_info: dict = {"enabled": False, "triggered": False}
+        if (
+            not precomputed_alpha
+            and not args.no_ornament_rescue
+            and subject_resolved == "anime"
+            and matte_kind == "birefnet"
+            and support_img is not None
+        ):
+            progress("matte_refine", 0.32, "正在回收下摆的流苏、珠串与细长挂饰…")
+            ornament_alpha, ornament_info = rescue_anime_ornaments(im, alpha_img, enabled=True)
+            if ornament_info.get("triggered"):
+                alpha_img = ornament_alpha
+                matte_label = matte_label + " + 流苏 / 垂饰回收"
+                matte_cost += float(ornament_info.get("seconds", 0.0)) * 1000.0
+                log(f"anime ornament rescue applied: +{ornament_info.get('addedCoverage')} coverage")
         timings["matteMs"] = round(matte_cost)
-        progress("matte_done", 0.32, "人物蒙版已生成，正在准备背景重建遮罩…")
+        progress("matte_done", 0.325, "人物蒙版已生成，正在准备背景重建遮罩…")
 
         # 3) 背景重建遮罩：比 1.0 略收紧（SDXL 对边界上下文更稳），仍留光晕防残影。
         fraction = 0.025 if args.quality == "high" else 0.035
@@ -1936,7 +2446,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.4.1",
+            "version": "2.4.2",
             "width": w,
             "height": h,
             "quality": args.quality,
@@ -1947,6 +2457,8 @@ def main() -> int:
             "matteDevice": matte_device,
             "matteSource": "precomputed" if precomputed_alpha else "model",
             "animeCostumeRescue": costume_info,
+            "animeHemExtension": hem_info,
+            "animeOrnamentRescue": ornament_info,
             "foregroundAlpha": alpha_stats,
             "backgroundEngine": background_engine,
             "backgroundModel": (

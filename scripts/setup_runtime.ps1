@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  （重新）准备景深壁纸 2.4 的本机 Python 推理运行时与模型。
+  （重新）准备景深壁纸 2.4.2 的本机 Python 推理运行时与模型。
 
 .DESCRIPTION
   - 在插件目录下创建 runtime\venv（若不存在）
@@ -13,7 +13,7 @@
   - 下载抠图模型 BiRefNet HR / Portrait / ISNet Anime、真人二次元分类器、Real-ESRGAN x2
   - WD ViT Tagger v3（场景识别，约 360 MB），未填写背景描述时用来识别
     二次元原图里可见的场景元素（樱花、窗、沙发…）；缺失时会自动跳过，不影响出图
-  - 2.4 / 2.4.1 不新增模型：服饰 / 饰品补全复用 BiRefNet HR 与 ISNet Anime 的输出做后处理
+  - 2.4 / 2.4.1 / 2.4.2 不新增模型：服饰补全、同色衣摆延展与垂饰回收复用 BiRefNet HR / ISNet Anime 的输出（以及原图颜色）做后处理
   - 复用 PyTorch 自带的 CUDA / cuDNN 库给 ONNX Runtime，不再安装约 2.4 GB 的 nvidia-* 包；
     升级时自动卸载旧的重复副本
   - 清理 torch 的 .lib / 头文件与 __pycache__（约 1 GB，仅构建期使用；保留 torch/testing，

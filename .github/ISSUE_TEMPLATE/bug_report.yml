@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: 景深壁纸版本
-      placeholder: "2.4.1（可在 README / package.json / meta.json 查看）"
+      placeholder: "2.4.2（可在 README / package.json / meta.json 查看）"
     validations:
       required: true
   - type: dropdown
