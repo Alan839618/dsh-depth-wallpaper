@@ -15,6 +15,14 @@ from pathlib import Path
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 INPAINT_REPO = "AI-ModelScope/stable-diffusion-xl-1.0-inpainting-0.1"
+# 2.5.0：这些是模型卡示例 / Hub 元数据，推理、量化都不需要；首次安装也跳过。
+SKIP_FILES = {
+    "inpaint-examples-min.png",
+    "README.md",
+    ".gitattributes",
+    "_manifest.json",
+    "configuration.json",
+}
 
 
 def list_files(repo: str, roots: tuple[str, ...]) -> list[dict]:
@@ -42,6 +50,8 @@ def fetch_repo(repo: str, roots: tuple[str, ...], outdir: Path, threads: int, on
     wanted = []
     for f in files:
         p = f["Path"]
+        if p in SKIP_FILES:
+            continue
         if only_fp16 and p.endswith(".safetensors") and not p.endswith(".fp16.safetensors"):
             continue
         wanted.append(f)

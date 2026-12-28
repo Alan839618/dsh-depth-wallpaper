@@ -93,20 +93,28 @@ def main() -> int:
     tmp_dir = out_dir.with_name(out_dir.name + ".tmp")
     shutil.rmtree(tmp_dir, ignore_errors=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    t2 = time.perf_counter()
-    unet.save_pretrained(str(tmp_dir))
-    save_s = time.perf_counter() - t2
-    del unet
-    gc.collect()
-    tmp_weight = tmp_dir / "diffusion_pytorch_model.safetensors"
-    if not tmp_weight.is_file() or tmp_weight.stat().st_size < 1_000_000_000:
-        print("量化后权重文件异常，保留 fp16 UNet。", file=sys.stderr)
-        return 3
-    print(f"已保存 int8 UNet：{tmp_weight.stat().st_size / 1048576:.0f} MiB，{save_s:.1f}s；正在校验重新加载…", flush=True)
     try:
+        t2 = time.perf_counter()
+        unet.save_pretrained(str(tmp_dir))
+        save_s = time.perf_counter() - t2
+        del unet
+        gc.collect()
+        tmp_weight = tmp_dir / "diffusion_pytorch_model.safetensors"
+        if not tmp_weight.is_file() or tmp_weight.stat().st_size < 1_000_000_000:
+            print("量化后权重文件异常，保留 fp16 UNet。", file=sys.stderr)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return 3
+        print(f"已保存 int8 UNet：{tmp_weight.stat().st_size / 1048576:.0f} MiB，{save_s:.1f}s；正在校验重新加载…", flush=True)
         verify_state(tmp_dir, tmp_weight)
     except Exception as exc:
         print(f"验证失败，保留 fp16 UNet：{exc}", file=sys.stderr)
+        # 失败时不要留下约 2.45 GB 的 unet-int8.tmp（下载/量化的最大磁盘垃圾来源）。
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            del unet
+        except Exception:
+            pass
+        gc.collect()
         return 4
 
     # 替换目标目录。

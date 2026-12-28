@@ -1,6 +1,147 @@
-# 验证记录 · 景深壁纸 2.4.2
+# 验证记录 · 景深壁纸 2.5.0
 
-本文件记录 2.4.2、2.4.1、2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。
+本文件记录 2.5.0、2.4.2、2.4.1、2.4、2.3、2.2 与 2.1 在开发机上的实测结果，便于复现与判断适用边界。数据来自单次或少量运行，耗时随硬件 / 负载变化，不是跨设备的性能基准。2.5.0 的资源优化数据是“同机同图同种子”的 2.4.2 / 2.5.0 两轮对照；2.4.2 及更早章节保留原记录。
+
+## 2.5.0 实测：运行内存与磁盘优化（不新增功能 / 模型）
+
+### 目标与约束
+
+2026-12-28 用户要求“今天不用创新，只做两件事”：① 优化算法，尽可能减少运行内存；② 在保留已有功能的前提下尽可能减小存储占用；完成后更新仓库。2.5.0 因此是纯资源优化版本：
+
+- 不新增功能、不新增 / 不更换模型、不改抠图 / 背景算法与提示词；
+- 以用户 1280×2560 二次元样图（`quality=high`、`subject=anime`、无背景描述）为基准，要求 `foreground.png` / `background.png` 与 2.4.2 **逐字节一致**；快速档真人样图也要求输出逐字节一致；
+- 存储只做**安全清理 + 无损 NTFS 透明压缩**，不对权重 / 输出做额外有损量化或降分辨率；保留全部模型与 2.4.1 / 2.4.2 后处理。
+
+### A. BiRefNet HR 2048 的 ONNX Runtime 会话参数 A/B
+
+工具：`_depth-wallpaper-research/v243/ort_bench.py`。每个配置在独立进程中运行一次，输入为用户样图缩放到的 2048×2048，预处理 / 推理 / 8-bit alpha 转换与 `run_birefnet` 一致；用 `psutil` 记录进程生命周期 `peak_wset` / `peak_pagefile`，并比较 alpha 字节与 float32 输出 SHA-256（`alphaU8Sha` / `alphaFloatSha`）。
+
+| 配置 | 峰值 RSS | 峰值提交 | 推理耗时 | alpha 字节 | 结论 |
+| --- | ---: | ---: | ---: | --- | --- |
+| 默认（arena + pattern + mem reuse，顺序） | 11,854.8 MB | 24,185.3 MB | 106.5 s | 基准 `f5e14d8e…` | 2.4.2 行为 |
+| 仅关闭 arena | 11,358.7 MB | 13,657.6 MB | 77.2 s | 相同 | 提交大降、略快；RSS 只降 0.5 GB |
+| 关闭 arena + pattern | 9,351.9 MB | 13,660.1 MB | 75.1 s | 相同 | RSS 再降 2 GB；仍保留 mem reuse |
+| 关闭 arena + pattern + mem reuse（顺序） | 8,636.4 MB | 9,371.4 MB | 76.8 s | 相同 | 更快、提交最低档 |
+| **关闭 arena + pattern + mem reuse + `ORT_PARALLEL`** | **8,303.2 MB** | **9,373.7 MB** | **95.0 s** | **相同** | **采用**：RSS 最低、提交低、略慢于顺序但快于默认 |
+| 并行 + 8 线程 | 8,636.5 MB | 9,371.5 MB | 96.1 s | 相同 | 更慢、RSS 更高；不用 |
+| 并行 + 31 线程 | 8,644.2 MB | 9,379.8 MB | 102.5 s | **不同** | 线程数改变浮点归约顺序；不用 |
+| 并行 + `disable_prepacking=1` | 8,637.9 MB | 9,373.4 MB | 94.8 s | **不同** | 数据布局 / 舍入变化；不用 |
+| `ExecutionOrder.MEMORY_EFFICIENT` | — | — | — | — | ORT 1.23.2 非 training build 不支持，初始化报错；不采用 |
+
+- 最终配置：`enable_cpu_mem_arena=False`、`enable_mem_pattern=False`、`enable_mem_reuse=False`、`execution_mode=ORT_PARALLEL`，线程数保持默认。
+- 采用配置的 8-bit alpha 与 float32 输出哈希均与默认一致：`alphaU8Sha=f5e14d8edb563f36d7e9`、`alphaFloatSha=8877816ae55abb8c648d`。
+- 快速档 BiRefNet Portrait 1024 也启用同一套配置：快速真人 E2E 的 matte 阶段峰值 RSS 7,811.8 → 5,322.1 MB，输出哈希不变。
+- 补充：快速档 / 其他阶段仍使用默认 ORT 配置（ISNet / WD Tagger / 分类器 / LaMa），未改变这些小模型的行为。
+
+### B. Real-ESRGAN ×2 的 CUDA provider A/B
+
+工具：`_depth-wallpaper-research/v243/esrgan_bench.py`，输入 896×1792 → 输出 1792×3584；独立进程；CUDA provider 与默认一致地复用 torch/lib 的 CUDA / cuDNN。
+
+| provider 选项 | 峰值 RSS | 峰值提交 | 推理耗时 | 8-bit 像素 SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 默认（无 provider_options） | 2,976.0 MB | 10,997.5 MB | 48.5 s | `5cec283b408d498eb8bc` |
+| **`arena_extend_strategy=kSameAsRequested` + `cudnn_conv_algo_search=HEURISTIC` + `cudnn_conv_use_max_workspace=0`（采用）** | **1,769.6 MB** | **8,060.3 MB** | **44.7 s** | **`5cec283b408d498eb8bc`（相同）** |
+
+- 采用后上采样像素逐字节一致；峰值 RSS −40.6%、提交 −26.7%、速度略快。
+- 该选项与 `_create_lama_session` 已有的 CUDA 配置一致；CPU 回退路径仍保留。
+
+### C. 延迟 import torch / preload CUDA 运行库
+
+- 2.4.2 的 `pipeline.py` 在模块 import 时无条件 `ort.preload_dlls(directory=torch/lib)`，随后 `generative_ready()` → `_torch_ready()` 会 `import torch` 并调用 `torch.cuda.is_available()`；即使只跑 CPU 抠图，也已把 torch_cuda / cuDNN / cuBLAS / cuSPARSE 等全部加载进进程。实测在 numpy+scipy+PIL 已 import 的进程中，`preload_dlls` 增加约 527 MB 私有提交 / 178 MB RSS，`import torch` 再增加约 222 MB 私有提交 / 188 MB RSS。
+- 2.5.0：移除 import 期 `preload_dlls`；`_torch_ready()` 改为 `importlib.util.find_spec("torch")`；`_cuda_ready()` 在 Windows 上用 `nvcuda.dll` 的 `cuInit` + `cuDeviceGetCount`（不创建 CUDA context、不导入 torch），失败回退原检测；仅当 `run_lama` / `_run_esrgan` 真正需要 ONNX CUDA 时才 `_preload_ort_cuda_runtime()`（torch 已导入时直接复用其 CUDA/cuDNN）。
+- 结果：纯 CPU 抠图阶段 `torch not in sys.modules`；`generative_ready()` 仍正确返回；SDXL 加载时再 import torch；ESRGAN / LaMa 的 CUDA 路径均正常（快速档真人 E2E 的 `esrgan done ... device=CUDA`、classic LaMa 的 `lama session ready: CUDA`）。
+- 该优化同时让 `-CpuOnly` 兼容模式不再加载无用 CUDA DLL；对 GPU 完整模式的 E2E 峰值主要在 matte / ESRGAN 阶段，收益体现在抠图阶段常驻内存和启动时间。
+
+### D. 完整 E2E 对照（同机、同图、同种子）
+
+用户 1280×2560 样图，`quality=high`、`subject=anime`、无背景描述；两轮输出保存于 `_depth-wallpaper-research/v243/baseline_high/` 与 `_depth-wallpaper-research/v243/e2e_final/`（2.5.0 版本）；对照数据同时有 `e2e_high_opt1/`（优化后、尚未升版本号的中间运行，输出与 final 相同）。内存用 `v243/profile_pipeline.py` 对实际 worker（launcher 子进程）按 0.2 s 采样，取进程生命周期 `peak_wset` / `peak_pagefile`。
+
+| 指标 | 2.4.2（本轮重跑） | 2.5.0（`e2e_final`） | 变化 |
+| --- | ---: | ---: | ---: |
+| `foreground.png` SHA-256 | `e31cfa89cd7e2229730717dd14aa2da099926ec5c32cdb4d89c62fa9f8264df1` | 相同 | 逐字节一致 |
+| `background.png` SHA-256 | `74445135eca5ac322c3b9c74c6170e775c7b682dc34eaf04f754daea3e6d9bfd` | 相同 | 逐字节一致 |
+| worker 峰值工作集 | 12,069.9 MB | 8,923.9 MB | −26.1% |
+| worker 峰值提交 | 43,021.9 MB | 15,586.7 MB | −63.8% |
+| worker 峰值工作集阶段 | matte / matte_refine | matte_refine | — |
+| worker 峰值提交阶段 | matte | detail | — |
+| `totalMs` | 854,277 ms（14:14） | 637,854 ms（10:38） | −25.3% |
+| wall（profile elapsed） | 859.7 s（14:20） | 640.4 s（10:40） | −25.5% |
+| `matteMs` | 672,083 ms | 498,278 ms | −25.9% |
+| `sdxlLoadMs` / `sdxlGenMs` | 33,015 / 80,272 ms | 17,467 / 72,728 ms | — |
+| `upscaleMs` / `harmonizeMs` | 50,227 / 4,145 ms | 40,922 / 3,355 ms | — |
+| `sdxlPeakVramMb` | 3,193 MB | 3,193 MB | 相同 |
+| `personCoverage` / `maskCoverage` | 0.48092 / 0.62946 | 相同 | 相同 |
+| `foregroundAlpha` | 51.4 / 0.9 / 47.7 | 相同 | 相同 |
+| `foregroundRgbMaxDiff` / `backgroundOutsideMaxDiff` | 0 / 0 | 0 / 0 | 相同 |
+| `outsidePixelsUnchanged` | 1,214,189 | 1,214,189 | 相同 |
+
+- 2.5.0 阶段峰值（`e2e_final`）：`matte` 8,653.6 MB WS / 10,208.6 MB 提交；`matte_refine` 8,599.8 MB / 10,388.1 MB；`scene`（WD Tagger）745.8 MB / 2,293.0 MB；`inpaint`（SDXL 加载 + 生成）6,011.9 MB / 12,432.4 MB；`detail`（ESRGAN）7,218.5 MB / 15,587.2 MB；`harmonize` / `compose` / `save` 约 6.4 GB WS / 9.6–9.7 GB 提交（SDXL 释放后的 PyTorch / CUDA 残留仍常驻，直到进程退出）。
+- 2.4.2 基线中系统物理内存曾接近 15.8/15.8 GB、系统页面文件历史峰值 34,662 MB；2.5.0 的 1 秒系统采样：物理已用峰值 14,301.7 MB（可用最低 1,874.9 MB）、系统提交峰值 24,592.0 MB、页面文件使用峰值 4,322.1 MB。
+- **快速档真人 E2E**（2048×1365，`subject=real`、`quality=fast`，`smoke_real_fast_final`，清理 + 压缩后的运行时）：峰值 5,726.9 MB WS / 14,853.8 MB 提交（峰值阶段 inpaint / detail），总耗时 147.0 s；`foreground.png` / `background.png` 与清理前的 `smoke_real_fast/` **SHA-256 相同**（`CB0E97DD…` / `E5A47585…`）；`zipBytes` 仅因说明文件时间戳不同相差 1 字节。该组没有同条件的纯 2.4.2 原始基线，不作前后百分比。
+- **classic 路径**（2048×1365 真人、`engine=classic`、`--alpha-file`）：LaMa CUDA session 正常，`lamaMs=53,906`，`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`；验证延迟 preload 在未 import torch 时仍能走 CUDA。
+
+### E. 存储优化实测
+
+基线（2026-12-28 前）：`runtime/venv` 5.31 GiB（5,701,515,252 B）+ `runtime/models` 5.62 GiB（6,031,431,555 B）= **10.93 GiB（11,732,946,807 B）**。
+
+2.5.0 执行 `scripts/setup_runtime.ps1 -MaintenanceOnly` 后：
+
+| 项目 | 清理前 | 清理 + 压缩后 | 说明 |
+| --- | ---: | ---: | --- |
+| venv 逻辑大小 | 5.31 GiB | 4.92 GiB | 清理约 0.39 GiB（含 pycache、测试、无引用 DLL、torch/bin 等） |
+| models 逻辑大小 | 5.62 GiB | 5.62 GiB | 不删 / 不压缩任何权重；只删模型示例 / Hub 元数据约 1.6 MB |
+| 逻辑合计 | 10.93 GiB | 10.54 GiB | −0.39 GiB |
+| venv 实际占用（NTFS） | 5.31 GiB | **3.48 GiB** | 最终测量压缩 7,132 个文件（DLL/EXE/PYD），约 −1.44 GiB |
+| models 实际占用（NTFS） | 5.62 GiB | 5.62 GiB | 未压缩 |
+| **实际合计（NTFS）** | **10.93 GiB** | **9.09 GiB** | **−1.84 GiB（−16.8%）** |
+
+- 清理明细：`__pycache__` 约 53 MB；scipy / sympy / networkx / mpmath / regex / fsspec / colorama 测试目录约 27 MB；`torch/bin`（7.75 MB）、`torch/share`、`numpy/_core/include`；onnxruntime 的 `transformers` / `tools` / `quantization` / `backend` / `datasets` 与 TensorRT provider；`sentencepiece`；`torch/lib` 的 4 个无引用 DLL（`cusolverMg64_11.dll` 144.6 MB、`curand64_10.dll` 68.6 MB、`nvrtc64_120_0.alt.dll` 82.7 MB、`cufftw64_11.dll` 0.2 MB）；模型示例 / README / `.gitattributes` / `_manifest.json` / `configuration.json` 约 1.6 MB。
+- 关键修正：**numpy 必须整体保留**——`numpy.testing` 会 import `numpy._core.tests._natype`；2.5.0 初版误把 `numpy` 放进测试目录清理列表，导致 `scipy.ndimage` / `transformers` 导入失败。已恢复 numpy 2.2.6 测试文件，并从清理列表移除整个 numpy；重跑 `-MaintenanceOnly` 确认 `numpy/_core/tests/_natype.py` 保留、`from scipy import ndimage` 正常、快速档 E2E 通过。`torch/testing` 与 `numpy/testing` 一直保留；`nvrtc64_120_0.dll` 三件套（约 89 MB）保留，避免失去 cuDNN / cuBLAS JIT 能力。
+- NTFS 压缩由 `compact /c /exe /s:runtime\venv` 完成；只对只读的 `.dll` / `.exe` / `.pyd` 生效；模型权重不压缩（避免影响加载速度）。`-NoCompress` 可关闭；`-MaintenanceOnly` 只做清理 / 压缩、不联网。
+- 其他存储修复：`download_parallel.py` 失败清理 `.part`；`quantize_sdxl.py` 失败清理 `unet-int8.tmp`；`fetch_sdxl.py` 首次安装跳过示例 / Hub 元数据；`-ForceModelDownload` 在已有 int8 UNet 时不再重拉 4.9 GB fp16 副本；setup 加 UTF-8 BOM（Windows PowerShell 5.1 可直接 `-File`），pip 加 `--no-compile`。
+- 清理后检查：`*.part` / `*.tmp` 无残留；正常插件运行（`PYTHONDONTWRITEBYTECODE=1`）不重建 `__pycache__`；直接手工跑测试时 venv Python 会因 `distutils-precedence.pth` 重建 `_distutils_hack/__pycache__`（8 KB），最终发布前已再次清理。
+
+### F. 测试与界面回归（2.5.0 最终代码）
+
+- `_depth-wallpaper-research/v242/test_anime_enhancements.py`：**68 项通过**；`v241/test_costume_rescue.py`：**24 项通过**；`v250/test_alpha_contract.py`（v242 的 2.5.0 版本，指向 `v250/e2e_final`）：**58 项通过**——RGBA / alpha 0..255、透明占比 51.4 / 0.9 / 47.7、单文件与 ZIP 内 `foreground.png` 字节一致、透明合成无白蒙层、2.4.1 实心像素零损失、RGB / 遮罩外最大差 0、`meta.version=2.5.0`、ZIP 2.5.0 文案与三个增强字段齐备。
+- 缓存逐字节回放（costume / hem / ornament、PNG re-encode）**PASS**；2.4.2 的 68 / 24 项断言不依赖版本号，保持不变。
+- `node --check index.js client.js`、`py_compile`、JSON 解析（package / locale）、locale key parity（zh/en 各 118 key、静态 `t()` 116 key）、`client_smoke`、CSS 检查（120 个 `dw-` 类）、UI probe **64 项**、历史管理 API **47 项**（详见 v23 测试脚本）通过；更新后的资源 / 时间文案通过 smoke / probe（probe 中写死的 56.6 / 42.1 等固定 fixture 不随版本变化）。
+- 清理 / 压缩后的运行时：`torch 2.7.1+cu128`（CUDA True、cuDNN 90701）、`onnxruntime-gpu 1.23.2`、`diffusers / transformers / accelerate / optimum.quanto` import 正常；`pip check` 无 broken requirements；CUDA conv / matmul 通过；`pipeline.py --help` exit 0；快速档真人 E2E 与 classic LaMa 路径通过。
+- 重载本地插件后：`cordis_inspect` Host `Tool.listTools` 的 `depth_wallpaper` 描述含 **2.5.0** 与内存 / 存储数字；`Slots.listSubTree` 中 `conversation.composer.dock/depth-wallpaper-entry` 与 `shell.overlay/depth-wallpaper-dialog` 均 active。另：本机 DSH 已升到 0.4.0-rc.1，2.4.2 原 `engines.dsh=^0.3.0-rc.4` 会被 bundle 判定 `incompatible-version`、导致 rows 为空且工具不加载；2.5.0 已改为 `^0.3.0-rc.4 || ^0.4.0-rc.1`，重载后确认恢复。
+- 未做界面截图级验收；以上 UI 测试为 Node 状态流 / 代码检查，不替代真实点击验收。
+
+### G. 限制与未采用
+
+- 仍受 16 GB 内存 / 8 GB 显存限制：2.5.0 峰值 8.72 GB WS / 15.22 GB 提交已明显下降，但高清 2048 CPU 推理 + SDXL + ESRGAN 同进程运行仍不适合同时开其他重负载程序；一次只跑一个任务。
+- 高清二次元仍约 10–12 分钟（本轮 10 分 38 秒）；快速档约 2.5–4 分钟；大图（4096×2932）ESRGAN 整卡显存仍可能接近 8 GB（未在本轮重测大图，历史数据见前文 2.4 节）。
+- NTFS 压缩只在 NTFS 卷、文件未被占用时生效；压缩文件带只读属性，升级运行库前需 `compact /u /s:runtime\venv` 或 `-NoCompress` 重装。非 NTFS 卷会跳过压缩，逻辑大小仍约 10.54 GiB。
+- 没有删除 NVRTC 三件套、没有对模型 / 输出做有损量化、没有引入新模型或第三方依赖；`runtime/` 与示例输出仍不入库。
+
+### 2.5.0 复现命令
+
+```powershell
+$PY = "D:\deepseek harness\dsh-depth-wallpaper\runtime\venv\Scripts\python.exe"
+$R  = "D:\deepseek harness\_depth-wallpaper-research"
+$env:PYTHONDONTWRITEBYTECODE = "1"
+# 内存 A/B（独立进程）
+& $PY -B "$R\v243\ort_bench.py" --label default --save
+& $PY -B "$R\v243\ort_bench.py" --label arena_off --no-arena
+& $PY -B "$R\v243\ort_bench.py" --label arena_off_pattern_off --no-arena --no-pattern
+& $PY -B "$R\v243\ort_bench.py" --label parallel_no_reuse --no-arena --parallel --no-mem-reuse
+& $PY -B "$R\v243\esrgan_bench.py" --label default2
+& $PY -B "$R\v243\esrgan_bench.py" --label tuned --tuned
+# 完整高清 / 快速 E2E（输出到 v243\e2e_final / v243\smoke_real_fast_final）
+& $PY -B "$R\v243\profile_pipeline.py" --label e2e_final --input '<用户样图>' --output-dir "$R\v243\e2e_final" --quality high --subject anime
+# 清理 / 压缩（仅现有运行时；本地插件目录）
+powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\deepseek harness\dsh-depth-wallpaper\scripts\setup_runtime.ps1' -MaintenanceOnly
+# 实际磁盘占用
+& $PY -B "$R\v243\measure_runtime.py" 'D:\deepseek harness\dsh-depth-wallpaper\runtime'
+# 回归
+& $PY -B "$R\v242\test_anime_enhancements.py"
+& $PY -B "$R\v241\test_costume_rescue.py"
+& $PY -B "$R\v250\test_alpha_contract.py"
+```
+
 
 ## 2.4.2 实测：二次元衣摆 / 流苏 / 发丝增强
 

@@ -104,6 +104,11 @@ def main() -> int:
     for t in threads:
         t.join()
     if state["failed"]:
+        # 失败时清掉未完成的 .part，避免在 runtime/models 留下数 GB 的残片。
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
         print("FAILED", flush=True)
         return 1
     os.replace(tmp, out)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""景深壁纸 2.4.2 双层图片生成流水线。
+"""景深壁纸 2.5.0 双层图片生成流水线。
 
 输入：一张含人物（真人照片或二次元插画）的图片。
 输出：
@@ -53,12 +53,22 @@
 
 所有推理均在本机完成，不上传图片。
 本脚本只通过 stdout 输出 JSON Lines 进度/结果，日志写到 stderr。
+
+2.5.0 资源优化（不新增功能、不新增模型、输出图像保持一致）：
+  - BiRefNet HR / Portrait 的 ONNX Runtime CPU 会话关闭 arena / memory pattern /
+    buffer 复用，并启用 ORT_PARALLEL；实测 2048² 抠图峰值 RSS 与提交内存大幅下降；
+  - 延迟到真正需要时才 import torch / preload CUDA DLL，纯 CPU 抠图阶段不再常驻
+    torch 与 CUDA 运行库；CUDA 可用性改用轻量驱动探测；
+  - Real-ESRGAN CUDA provider 采用 kSameAsRequested / HEURISTIC / 不启用大 workspace；
+  - 每趟推理结束立即释放 ONNX session；总耗时与内存指标见 README / VERIFICATION。
+  - 完整运行时安全清理 + NTFS 透明压缩由 scripts/setup_runtime.ps1 完成，本脚本不改模型权重。
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import gc
+import importlib.util
 import io
 import json
 import math
@@ -88,6 +98,9 @@ WD_TAGGER_TAGS = MODELS / "wd-vit-tagger-v3.tags.csv"
 
 # ONNX Runtime 的 CUDA EP 优先复用 PyTorch 自带的 CUDA / cuDNN 运行库，
 # 这样无需再安装约 2.4 GB 的 nvidia-* pip 包（它们和 torch/lib 是重复副本）。
+# 2.5.0：这里只登记 DLL 搜索目录，不立即 preload。纯 CPU 的 BiRefNet / ISNet
+# 抠图不需要 CUDA 库，也不应提前 import torch；等真正要跑 SDXL / GPU ONNX 时
+# 再加载，可在高清二次元抠图阶段少占约 0.4 GB 常驻内存（含 preload + torch）。
 _site = RUNTIME / "venv" / "Lib" / "site-packages"
 _torch_lib = _site / "torch" / "lib"
 _dll_dirs = []
@@ -120,11 +133,30 @@ except Exception as exc:  # pragma: no cover - 环境损坏时给出可读错误
     _ORT_IMPORT_ERROR = exc
 else:
     _ORT_IMPORT_ERROR = None
-    if _torch_lib.is_dir() and hasattr(ort, "preload_dlls"):
-        try:
-            ort.preload_dlls(directory=str(_torch_lib))
-        except Exception as _exc:  # 回退到 PATH 查找，不影响后续 session 创建
-            sys.stderr.write(f"[depth-wallpaper] ort.preload_dlls skipped: {_exc}\n")
+_ort_cuda_preloaded = False
+
+
+def _preload_ort_cuda_runtime() -> None:
+    """仅在即将使用 ONNX CUDA EP 时加载 CUDA / cuDNN 运行库（2.5.0）。
+
+    提前在模块 import 时调用 `ort.preload_dlls()` 会为所有 CPU 抠图任务也加载
+    约 0.5 GB CUDA DLL。这里延后到 Real-ESRGAN / LaMa 真正尝试 CUDA 之前：
+    - 若 torch 已 import（生成式 SDXL 路径），CUDA/cuDNN 已由 torch 加载，直接复用；
+    - 若 torch 尚未 import（engine=classic / 手动指定 classic），才调用 preload。
+    失败只记日志，后续 session 仍会按原逻辑回退到 CPU。
+    """
+    global _ort_cuda_preloaded
+    if _ort_cuda_preloaded:
+        return
+    _ort_cuda_preloaded = True
+    if ort is None or not _torch_lib.is_dir() or not hasattr(ort, "preload_dlls"):
+        return
+    if "torch" in sys.modules:
+        return
+    try:
+        ort.preload_dlls(directory=str(_torch_lib))
+    except Exception as _exc:  # 回退到 PATH 查找，不影响后续 session 创建
+        log(f"ort.preload_dlls skipped: {_exc}")
 
 
 class PipelineError(RuntimeError):
@@ -177,14 +209,34 @@ def _sdxl_files_ok() -> bool:
 
 
 def _torch_ready() -> bool:
+    # 2.5.0：只做轻量存在性探测，不 import torch。SDXL 模型加载时再真正 import；
+    # 否则即使这次走 CPU 抠图，也会提前把 torch_cuda / cuDNN 全部映射进进程。
     try:
-        import torch  # noqa: F401
+        return importlib.util.find_spec("torch") is not None
     except Exception:
         return False
-    return True
 
 
 def _cuda_ready() -> bool:
+    """不 import torch 的 CUDA 可用性探测。
+
+    Windows 上直接询问 NVIDIA 驱动（nvcuda.dll 的 cuInit/cuDeviceGetCount），
+    不创建 CUDA context，也不加载 torch/CUDA 运行库；SDXL 真正加载时 torch 仍会
+    自行检查并失败回退。非 Windows 保持原来的 torch 探测方式。
+    """
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            nvcuda = ctypes.WinDLL("nvcuda.dll")
+            if int(nvcuda.cuInit(0)) != 0:
+                return False
+            count = ctypes.c_int(0)
+            if int(nvcuda.cuDeviceGetCount(ctypes.byref(count))) != 0:
+                return False
+            return count.value > 0
+        except Exception:
+            return False
     try:
         import torch
 
@@ -334,13 +386,32 @@ def _check_person_coverage(alpha: np.ndarray) -> float:
     return coverage
 
 
+def _birefnet_session_options() -> "ort.SessionOptions":
+    """BiRefNet HR 2048 的低内存 ONNX Runtime 会话配置（2.5.0）。
+
+    实测（RTX 5060 机器，CPU EP，2048×2048）：
+      - 默认 arena + memory pattern + mem reuse：峰值 RSS 11.85 GB、提交 24.19 GB；
+      - 关闭 arena/pattern，关闭 buffer 复用，并行执行：峰值 8.30 GB、提交 9.37 GB，
+        单次推理 95 s（默认 106.5 s），8-bit alpha 逐字节一致。
+    `execution_mode=ORT_PARALLEL` 让 planner 按节点释放中间 buffer；`enable_mem_reuse=False`
+    关闭跨节点复用池；CPU EP 没有 provider 级 arena 策略，只能关闭整个 arena。
+    快速档（1024 Portrait）同样使用这套配置，避免 1024 推理也因 arena 预留达到数 GB。
+    """
+    so = ort.SessionOptions()
+    so.log_severity_level = 3
+    so.enable_cpu_mem_arena = False
+    so.enable_mem_pattern = False
+    so.enable_mem_reuse = False
+    so.execution_mode = ort.ExecutionMode.ORT_PARALLEL
+    return so
+
+
 def run_birefnet(im: Image.Image, quality: str, path: Path, label: str) -> tuple[Image.Image, str, float]:
     size = 1024 if quality == "fast" else 2048
     w, h = im.size
     progress("matte_load", 0.04, f"正在加载人物抠图模型：{label}")
     t0 = time.perf_counter()
-    so = ort.SessionOptions()
-    so.log_severity_level = 3
+    so = _birefnet_session_options()
     sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
     load_ms = (time.perf_counter() - t0) * 1000.0
     log(f"matte session ready: {label}, load={load_ms:.0f}ms")
@@ -352,6 +423,9 @@ def run_birefnet(im: Image.Image, quality: str, path: Path, label: str) -> tuple
     tensor = np.transpose((arr - mean) / std, (2, 0, 1))[None].astype(np.float32)
     t1 = time.perf_counter()
     out = sess.run(None, {"input_image": tensor})[0]
+    # 立即释放 session；不要让它与后面的全分辨率 alpha / 后处理数组重叠。
+    del sess
+    gc.collect()
     infer_ms = (time.perf_counter() - t1) * 1000.0
     a = np.asarray(out[0, 0], dtype=np.float32)
     if float(a.min()) < -0.02 or float(a.max()) > 1.02:
@@ -391,6 +465,8 @@ def run_isnet_anime(im: Image.Image, path: Path, quiet: bool = False) -> tuple[I
     canvas[top : top + nh, left : left + nw] = arr
     tensor = np.ascontiguousarray(canvas.transpose(2, 0, 1)[None], dtype=np.float32)
     out = sess.run(None, {inp.name: tensor})[0]
+    del sess
+    gc.collect()
     infer_ms = (time.perf_counter() - t1) * 1000.0
     a = np.asarray(out, dtype=np.float32)
     while a.ndim > 2:
@@ -452,8 +528,7 @@ def filter_alpha_by_support(alpha_img: Image.Image, support_img: Image.Image) ->
 # 二次元高清局部精修（2.2）
 # ---------------------------------------------------------------------------
 def _birefnet_new_session(path: Path):
-    so = ort.SessionOptions()
-    so.log_severity_level = 3
+    so = _birefnet_session_options()
     return ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
 
 
@@ -1759,16 +1834,31 @@ def _run_esrgan(painted: Image.Image, model_path: Path, prefer_cuda: bool = True
     so = ort.SessionOptions()
     so.log_severity_level = 3
 
-    def run(providers):
-        sess = ort.InferenceSession(str(model_path), sess_options=so, providers=providers)
+    def run(providers, provider_options=None):
+        kwargs = {"sess_options": so, "providers": providers}
+        if provider_options is not None:
+            kwargs["provider_options"] = provider_options
+        sess = ort.InferenceSession(str(model_path), **kwargs)
         actual = (sess.get_providers() or ["CPUExecutionProvider"])[0]
         out = sess.run(None, {sess.get_inputs()[0].name: arr})[0]
         del sess
         return out, actual
 
     if prefer_cuda:
+        _preload_ort_cuda_runtime()
+        # 2.5.0：与 LaMa 相同的 CUDA 分配策略。Real-ESRGAN 默认的
+        # kNextPowerOfTwo + 大 workspace 会让宿主内存提交和显存明显上升；
+        # 改成 kSameAsRequested / HEURISTIC / 关闭大 workspace 后实测峰值
+        # RSS 2.98 -> 1.77 GB、提交 11.0 -> 8.06 GB，上采样像素逐字节一致。
+        cuda_options = {
+            "arena_extend_strategy": "kSameAsRequested",
+            "cudnn_conv_algo_search": "HEURISTIC",
+            "cudnn_conv_use_max_workspace": "0",
+        }
         try:
-            out, actual = run(["CUDAExecutionProvider", "CPUExecutionProvider"])
+            out, actual = run(
+                ["CUDAExecutionProvider", "CPUExecutionProvider"], [cuda_options, {}]
+            )
         except Exception as exc:
             log(f"esrgan CUDA failed, retrying on CPU: {exc}")
             out, actual = run(["CPUExecutionProvider"])
@@ -1950,6 +2040,7 @@ def run_lama(
     device = "CPU"
     if cuda_available:
         try:
+            _preload_ort_cuda_runtime()
             sess = _create_lama_session(inpaint_path, True)
             if sess.get_providers() and sess.get_providers()[0] == "CUDAExecutionProvider":
                 device = "CUDA"
@@ -2024,14 +2115,14 @@ def save_png(im: Image.Image, path: Path, icc: bytes | None, mode: str | None = 
 def save_zip(fg_path: Path, bg_path: Path, zip_path: Path, width: int, height: int, quality: str, subject: str, engine: str, prompt: str) -> None:
     readme = "\n".join(
         [
-            "小米景深壁纸 · 两层图片（景深壁纸 2.4.2）",
+            "小米景深壁纸 · 两层图片（景深壁纸 2.5.0）",
             "========================================",
             f"分辨率：{width} × {height}（两张图必须同尺寸）",
             f"生成档位：{'高清（BiRefNet HR 2048 + SDXL 3MP 重建 + Real-ESRGAN ×2）' if quality == 'high' else '快速（快速抠图 + SDXL 2.5MP 重建 + Real-ESRGAN ×2）'}",
             f"人物类型：{'二次元插画' if subject == 'anime' else '真人照片'}",
             f"背景重建：{'SDXL Inpainting 高分辨率重建 + Real-ESRGAN ×2 + 调和色调协调' if engine == 'generative' else 'LaMa 兼容模式'}",
             f"背景提示词：{prompt or '（自动依据周围画面）'}",
-            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.4.2 会保守补全",
+            "二次元增强：检测到明显漏抠时会自动做局部二次抠图 + 等比构图复核；2.5.0 保留 2.4.2 的保守补全逻辑，",
             "    紧贴人物、整块以浅色低饱和为主的衣带 / 纱摆 / 花饰 / 流苏（只加不擦），",
             "    并按人物下半身主色延展同色衣摆 / 拖尾，再回收下摆的流苏 / 珠串（同样只加不擦）。",
             "    2.4.1 已修复 2.4.0 把沙发靠垫、枝干等背景误并入人物层的问题。",
@@ -2446,7 +2537,7 @@ def main() -> int:
 
         timings["totalMs"] = round((time.perf_counter() - t_all) * 1000.0)
         meta = {
-            "version": "2.4.2",
+            "version": "2.5.0",
             "width": w,
             "height": h,
             "quality": args.quality,

@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.5.0 — 2026-12-28
+
+### Changed
+
+- **运行内存优化（不新增功能 / 模型，输出与 2.4.2 逐字节一致）**：2.5.0 只做资源优化。
+  - **BiRefNet 低内存 ONNX Runtime 会话**：高清 / 快速 BiRefNet 的 CPU 会话关闭 `enable_cpu_mem_arena`、`enable_mem_pattern`、`enable_mem_reuse`，并启用 `ExecutionMode.ORT_PARALLEL`。2048×2048 隔离测试：峰值 RSS **11,854.8 → 8,303.2 MB**、峰值提交 **24,185.3 → 9,373.7 MB**，单次推理 106.5 → 95.0 秒；8-bit alpha 逐字节一致。
+  - **延迟加载 torch / CUDA**：模块 import 时不再 `ort.preload_dlls`；`_torch_ready` 只用 `find_spec`，`_cuda_ready` 改用 NVIDIA 驱动（`nvcuda.dll`）轻量探测。CPU 抠图阶段不再常驻 torch / CUDA DLL；只在 SDXL 加载或 ONNX CUDA session 真正需要时加载。
+  - **Real-ESRGAN CUDA 分配策略收紧**：provider 改用 `arena_extend_strategy=kSameAsRequested`、`cudnn_conv_algo_search=HEURISTIC`、`cudnn_conv_use_max_workspace=0`（与 LaMa 一致）。隔离测试：峰值 RSS **2,976.0 → 1,769.6 MB**、提交 **10,997.5 → 8,060.3 MB**，上采样像素逐字节一致。
+  - **立即释放 session**：`run_birefnet` / `run_isnet_anime` 在 `sess.run()` 后立刻 `del sess; gc.collect()`，不与会话后的全分辨率数组重叠。
+- **完整高清二次元 E2E（1280×2560 用户样图，`quality=high`、`subject=anime`、无背景描述；本轮同机同图重跑 2.4.2 作为对照）**：
+  - worker 峰值工作集 **12,069.9 → 8,923.9 MB（−26.1%）**；峰值提交 **43,021.9 → 15,586.7 MB（−63.8%）**；峰值阶段从 matte 变为 detail（ESRGAN）；
+  - `totalMs` **854,277 → 637,854**（14 分 14 秒 → **10 分 38 秒**）；wall 859.7 → 640.4 秒（14 分 20 秒 → **10 分 40 秒**）；`matteMs` 672,083 → 498,278；
+  - `foreground.png` / `background.png` 与 2.4.2 **SHA-256 逐字节相同**；`personCoverage=0.48092`、`maskCoverage=0.62946`、`foregroundAlpha=51.4 / 0.9 / 47.7`、`sdxlPeakVramMb=3193`、`foregroundRgbMaxDiff=0`、`backgroundOutsideMaxDiff=0`、`outsidePixelsUnchanged=1214189` 全部不变。
+- **存储优化（保留全部模型与功能）**：
+  - 运行时逻辑大小 **10.93 → 10.54 GiB**（−0.39 GiB）：清理 `__pycache__`、scipy / sympy / networkx 等测试目录（**保留 torch/testing 与整个 numpy**；numpy.testing 依赖 `numpy._core.tests._natype`，初版误删已修复）、`torch/bin`、`torch/share`、numpy 构建头文件、onnxruntime 未使用的工具 / TensorRT 组件、未使用的 sentencepiece、torch/lib 中 4 个无引用 DLL（`cusolverMg64_11.dll`、`curand64_10.dll`、`nvrtc64_120_0.alt.dll`、`cufftw64_11.dll`）与模型示例 / Hub 元数据；
+  - 对 `runtime\venv` 内 DLL / EXE / PYD 启用 **NTFS WOF/LZX 透明压缩**（`compact /c /exe`，约 1.44 GiB）：本机实际磁盘占用 **10.93 → 9.09 GiB**（−1.84 GiB，−16.8%；venv 实际 5.31 → 3.48 GiB，models 5.62 GiB 不变）；
+  - `scripts/setup_runtime.ps1` 新增 `-NoCompress`（关闭压缩）与 `-MaintenanceOnly`（只清理 / 压缩，不联网）；
+  - 修正 `-ForceModelDownload`：已有 int8 UNet 时不再重拉约 4.9 GB fp16 UNet；`download_parallel.py` 失败清理 `.part`，`quantize_sdxl.py` 失败清理 `unet-int8.tmp`，`fetch_sdxl.py` 首次安装跳过示例文件；
+  - setup 脚本加 UTF-8 BOM，Windows PowerShell 5.1 可直接 `-File` 运行；pip 安装加 `--no-compile`。
+- **版本、兼容性与文案**：`package.json`、`index.js`、`client.js`、`locale/{zh,en}.json`、`meta.version`、ZIP `使用说明.txt`、Bug 模板与 README / CHANGELOG / VERIFICATION / THIRD_PARTY 同步到 2.5.0；界面资源提示改为新的内存 / 磁盘数字，二次元精修预计耗时改为约 10–12 分钟。
+  - **兼容 DSH 0.4.0-rc.1**：`package.json` 的 `engines.dsh` 从 `^0.3.0-rc.4` 改为 `^0.3.0-rc.4 || ^0.4.0-rc.1`。本机 DSH 已升级到 0.4.0-rc.1；2.4.2 原 engines 会被判定 `incompatible-version` 而无法加载（重载时先暴露了该问题），修正后 bundle 正常启用，`depth_wallpaper` 工具与两个客户端 slot 均 active。
+
+### Verification
+
+- 单元 / 回归：`test_anime_enhancements.py` **68 项**、`test_costume_rescue.py` **24 项**、`test_alpha_contract.py`（2.5.0 版本）**58 项**通过；`node --check index.js client.js`、locale key parity、`client_smoke`、CSS 检查、UI probe **64 项**、历史管理 API **47 项**通过。
+- 清理 / 压缩后的运行时：`import torch / diffusers / transformers / accelerate / optimum.quanto`、`pip check`、CUDA conv / matmul、pipeline `--help` 均通过；快速档真人 E2E（2048×1365）峰值 5,726.9 MB WS / 14,853.8 MB 提交，输出与清理前逐字节一致；classic LaMa CUDA 路径通过。
+- 存储实测：NTFS 实际 10.93 → **9.09 GiB**（逻辑 10.54 GiB）；清理后无 `.part` / `.tmp` / `__pycache__` 残留（正常运行时设 `PYTHONDONTWRITEBYTECODE=1`）。
+
+### Known limits
+
+- 2.5.0 不改变任何抠图 / 背景算法与模型精度；BiRefNet 的 2048² CPU 推理仍需要约 8.72 GB 工作集，16 GB 机器上同时运行其他重负载程序仍可能吃紧。
+- 高清二次元仍需约 10–12 分钟（本轮 10 分 38 秒）；快速档约 2.5–4 分钟；大图 ESRGAN 的整卡显存仍可能接近 8 GB。
+- NTFS 压缩只对 `runtime\venv` 内 DLL / EXE / PYD 生效；非 NTFS 卷或文件被占用时脚本会跳过压缩并继续。压缩后文件带只读属性；如需手动升级依赖，先 `compact /u /s:runtime\venv` 或使用 `-NoCompress` 重装。
+- 未采用删除 NVRTC 三件套（约 89 MB，保留 cuDNN / cuBLAS 运行时编译能力）；未对模型权重做额外有损量化或压缩。
+- 未新增界面截图级验收；重载后以工具描述 / slot 状态、UI probe 与历史 API 测试为准。
+
 ## 2.4.2 — 2026-12-26
 
 ### Added
